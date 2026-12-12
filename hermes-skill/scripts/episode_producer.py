@@ -1940,6 +1940,9 @@ def ensure_services(auto_start=True, wait_s=180):
         else:
             log("[FAIL] llm_down, auto-starting...")
             _launch_detached(_llm_launch_cmd())
+    _comfy_proc = None
+    _comfy_launch = (None, None)
+    _comfy_relaunches = 0
     if not status["comfyui"]:
         # Owner rule 2026-11-30: os.startfile(COMFY_EXE) only opens the Comfy
         # Desktop GUI; its backend either never comes up in a non-interactive
@@ -1951,7 +1954,8 @@ def ensure_services(auto_start=True, wait_s=180):
         try:
             argv, cwd = _recall_comfy_launch()
             if argv:
-                _launch_detached(argv, cwd=cwd)
+                _comfy_launch = (argv, cwd)
+                _comfy_proc = _launch_detached(argv, cwd=cwd)
             elif COMFY_EXE.exists() and os.name == "nt":
                 os.startfile(str(COMFY_EXE))
             else:
@@ -1975,6 +1979,17 @@ def ensure_services(auto_start=True, wait_s=180):
         status = _check()
         if all(status.values()):
             break
+        # A backend that exited during startup (teardown race, rc=1) would
+        # otherwise burn the whole deadline deaf — relaunch it here.
+        if (not status["comfyui"] and _comfy_proc is not None
+                and _comfy_proc.poll() is not None and _comfy_relaunches < 3
+                and _comfy_launch[0]):
+            _comfy_relaunches += 1
+            log(f"  [WARN] ComfyUI backend exited (rc={_comfy_proc.returncode}) "
+                f"during service wait - relaunching")
+            _wait_vram_drained(10)
+            _comfy_proc = _launch_detached(_comfy_launch[0],
+                                           cwd=_comfy_launch[1])
         log(f"Waiting for services... {max(0, int(deadline - time.time()))}s left "
             f"(llm={status['llm']} comfyui={status['comfyui']} tts={status['tts']})")
     for k, v in status.items():
@@ -3192,6 +3207,40 @@ def _capture_comfy_launch():
         pass
 
 
+def _launch_and_wait_comfy(argv, cwd, wait_s=120):
+    """Launch the ComfyUI backend, retrying after an early exit.
+
+    A relaunch fired the instant the old backend died exits rc=1: its CUDA
+    context and listen socket are still being released, and a sibling
+    service may be restarting at the same moment. The identical argv
+    launches standalone seconds later (measured repeatedly), so wait for
+    the VRAM plateau and a free listen port between attempts instead of
+    giving up on the first rc=1 (ch015 died here three times in a row).
+    """
+    for attempt in range(3):
+        proc = _launch_detached(argv, cwd=cwd)
+        if proc is None:
+            return False
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            time.sleep(5)
+            if ensure_comfyui():
+                log("  ComfyUI back up")
+                return True
+            if proc.poll() is not None:
+                break
+        else:
+            log(f"  [WARN] ComfyUI not healthy after {wait_s}s")
+            return False
+        log(f"  [WARN] ComfyUI relaunch exited (rc={proc.returncode}) "
+            f"attempt {attempt + 1}/3 - waiting for VRAM/port to drain")
+        _wait_vram_drained()
+        _dl = time.time() + 15
+        while time.time() < _dl and _comfy_owner_cmd()[0] is not None:
+            time.sleep(1)
+    return False
+
+
 def restart_comfyui(why="", wait_s=240):
     """Hard-restart ComfyUI so the next job starts from a clean allocator.
 
@@ -3234,21 +3283,7 @@ def restart_comfyui(why="", wait_s=240):
                 "start it manually")
             return False
         log("  ComfyUI down - relaunching with the last known-good command")
-        proc = _launch_detached(argv, cwd=cwd)
-        if proc is None:
-            return False
-        deadline = time.time() + wait_s
-        while time.time() < deadline:
-            time.sleep(5)
-            if ensure_comfyui():
-                log("  ComfyUI back up")
-                return True
-            if proc.poll() is not None:
-                log(f"  [WARN] ComfyUI exited during startup "
-                    f"(rc={proc.returncode})")
-                return False
-        log(f"  [WARN] ComfyUI not healthy after {wait_s}s")
-        return False
+        return _launch_and_wait_comfy(argv, cwd, wait_s=wait_s)
     argv, cwd = _comfy_argv(cmd)
     if not argv:
         log("  [WARN] could not reconstruct ComfyUI command line")
@@ -3294,31 +3329,17 @@ def restart_comfyui(why="", wait_s=240):
     if not gone:
         log("  [WARN] ComfyUI pid survived taskkill; not relaunching")
         return False
-    proc = _launch_detached(argv, cwd=cwd)
-    if proc is None:
-        return False
-    deadline = time.time() + wait_s
-    while time.time() < deadline:
-        time.sleep(5)
-        if ensure_comfyui():
-            log("  ComfyUI back up")
-            return True
-        if proc.poll() is not None:
-            # ponytail: the relaunched backend dies (rc=2 seen on 2026-11-09
-            # after the ferat LoRA install: direct relaunch of the copied argv
-            # failed while the Comfy Desktop GUI launch worked minutes before).
-            # Giving up here left ComfyUI dead for the rest of the render, so
-            # the images phase aborted hours in. Fall back to the service
-            # launcher before declaring failure.
-            log(f"  [WARN] ComfyUI relaunch exited (rc={proc.returncode}) - "
-                f"falling back to the desktop launcher")
-            ok, _status = ensure_services(auto_start=True)
-            if ok:
-                log("  ComfyUI back up (desktop launcher)")
-                return True
-            return False
-    log(f"  [WARN] ComfyUI not healthy after {wait_s}s")
-    return False
+    if _launch_and_wait_comfy(argv, cwd, wait_s=wait_s):
+        return True
+    # ponytail: direct relaunch kept dying (rc=2 on 2026-11-09 after the
+    # ferat LoRA install; rc=1 teardown races since) while the Comfy Desktop
+    # GUI launch worked minutes before. Fall back to the service launcher
+    # before declaring failure.
+    log("  [WARN] direct ComfyUI relaunch failed - falling back to the desktop launcher")
+    ok, _status = ensure_services(auto_start=True)
+    if ok:
+        log("  ComfyUI back up (desktop launcher)")
+    return bool(ok)
 
 
 def start_tts_server(wait_s=420):

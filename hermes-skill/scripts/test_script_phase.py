@@ -103,6 +103,50 @@ class LlmLaunchGuardTests(unittest.TestCase):
         self.assertTrue(launch.called)
 
 
+class _FakeProc:
+    def __init__(self, polls):
+        self._polls = list(polls)
+        self.returncode = None
+
+    def poll(self):
+        self.returncode = self._polls.pop(0) if self._polls else None
+        return self.returncode
+
+
+class ComfyRelaunchTests(unittest.TestCase):
+    def test_relaunch_retries_after_early_exit(self):
+        # Regression (ch015): a relaunch fired at the teardown instant
+        # exits rc=1 while the identical argv starts fine seconds later.
+        # The helper must drain and retry instead of giving up.
+        dead = _FakeProc([1])
+        alive = _FakeProc([None])
+        with patch.object(ep.time, "sleep", lambda *_a: None), \
+                patch.object(ep, "ensure_comfyui",
+                             side_effect=[False, False, True]), \
+                patch.object(ep, "_launch_detached",
+                             side_effect=[dead, alive]) as launch, \
+                patch.object(ep, "_wait_vram_drained") as drain, \
+                patch.object(ep, "_comfy_owner_cmd",
+                             return_value=(None, None)):
+            self.assertTrue(
+                ep._launch_and_wait_comfy(["py", "main.py"], "C:/comfy"))
+        self.assertEqual(launch.call_count, 2)
+        drain.assert_called_once()
+
+    def test_relaunch_gives_up_after_three_exits(self):
+        procs = [_FakeProc([1]) for _ in range(3)]
+        with patch.object(ep.time, "sleep", lambda *_a: None), \
+                patch.object(ep, "ensure_comfyui", return_value=False), \
+                patch.object(ep, "_launch_detached",
+                             side_effect=procs) as launch, \
+                patch.object(ep, "_wait_vram_drained"), \
+                patch.object(ep, "_comfy_owner_cmd",
+                             return_value=(None, None)):
+            self.assertFalse(
+                ep._launch_and_wait_comfy(["py", "main.py"], "C:/comfy"))
+        self.assertEqual(launch.call_count, 3)
+
+
 class H3VramGateTests(unittest.TestCase):
     def test_gate_unloads_llm_before_measuring(self):
         # Regression (ch015 continue): resident llama inflated the
