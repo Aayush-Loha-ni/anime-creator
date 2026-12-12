@@ -1988,6 +1988,7 @@ def ensure_services(auto_start=True, wait_s=180):
             log(f"  [WARN] ComfyUI backend exited (rc={_comfy_proc.returncode}) "
                 f"during service wait - relaunching")
             _wait_vram_drained(10)
+            time.sleep(30)
             _comfy_proc = _launch_detached(_comfy_launch[0],
                                            cwd=_comfy_launch[1])
         log(f"Waiting for services... {max(0, int(deadline - time.time()))}s left "
@@ -3235,6 +3236,12 @@ def _launch_and_wait_comfy(argv, cwd, wait_s=120):
         log(f"  [WARN] ComfyUI relaunch exited (rc={proc.returncode}) "
             f"attempt {attempt + 1}/3 - waiting for VRAM/port to drain")
         _wait_vram_drained()
+        # The plateau check passes as soon as the fall stops (a resident
+        # llama makes it pass instantly), but the dying backend's listen
+        # socket sits in TIME_WAIT and its CUDA pages return late — a
+        # relaunch inside ~60s of the abort reliably exits rc=1 while the
+        # identical argv starts fine minutes later. Space attempts out.
+        time.sleep(45)
         _dl = time.time() + 15
         while time.time() < _dl and _comfy_owner_cmd()[0] is not None:
             time.sleep(1)
