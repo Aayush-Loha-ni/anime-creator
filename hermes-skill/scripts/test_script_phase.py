@@ -11,7 +11,9 @@ Every assertion here fails without the fix it pins.
 """
 import collections
 import json
+import os
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import episode_producer as ep
@@ -145,6 +147,22 @@ class ComfyRelaunchTests(unittest.TestCase):
             self.assertFalse(
                 ep._launch_and_wait_comfy(["py", "main.py"], "C:/comfy"))
         self.assertEqual(launch.call_count, 3)
+
+
+class LaunchDetachedTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "Windows launch branch")
+    def test_windows_launch_redirects_to_log_file(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td, \
+                patch.object(ep, "ROOT", Path(td)), \
+                patch.object(ep.subprocess, "Popen",
+                             return_value=_FakeProc([None])) as popen:
+            proc = ep._launch_detached(["py", "main.py"])
+            self.assertIsNotNone(proc)
+            _, kwargs = popen.call_args
+            self.assertIsNotNone(kwargs.get("stdout"))
+            self.assertEqual(kwargs.get("stderr"), ep.subprocess.STDOUT)
+            self.assertTrue((Path(td) / "_temp" / "comfy_launch.log").is_file())
 
 
 class H3VramGateTests(unittest.TestCase):

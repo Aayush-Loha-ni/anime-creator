@@ -1776,9 +1776,20 @@ FAILURE_MODES = {
 def _launch_detached(cmd, cwd=None):
     try:
         if os.name == "nt":
-            proc = subprocess.Popen(cmd, cwd=cwd,
-                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
-                             close_fds=True)
+            # Redirect to a log file instead of inheriting the producer's
+            # stdout pipe/console: the POSIX branch already DEVNULLs, and an
+            # inherited pipe made every in-producer ComfyUI relaunch fail
+            # rc=1 with its startup error lost to a dead console (ch015).
+            _log = Path(ROOT) / "_temp" / "comfy_launch.log"
+            _log.parent.mkdir(parents=True, exist_ok=True)
+            _fh = open(_log, "ab")
+            try:
+                proc = subprocess.Popen(
+                    cmd, cwd=cwd, stdout=_fh, stderr=subprocess.STDOUT,
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                    close_fds=True)
+            finally:
+                _fh.close()
         else:
             proc = subprocess.Popen(cmd, cwd=cwd, start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
