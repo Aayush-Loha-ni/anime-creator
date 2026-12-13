@@ -600,6 +600,16 @@
       </div>
       <p class="hint">Fast draft = quickest, softer picture, smaller files · Balanced = good quality without very long waits · Best quality = slowest and sharpest</p>
       <p id="settings-status" class="dim" role="status"></p>
+      <h3 style="margin-top:14px">App updates</h3>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <label><input type="checkbox" id="upd-auto-check"> Check for updates automatically</label>
+        <label><input type="checkbox" id="upd-auto-install"> Install automatically when idle (never mid-render)</label>
+      </div>
+      <div class="row" style="margin-top:6px;align-items:center">
+        <button id="upd-check-now" class="small">Check now</button>
+        <span id="upd-status" class="dim"></span>
+      </div>
+      <p class="hint">Checks the latest GitHub release. Installing downloads the hash-verified Setup.exe, closes the app, installs, and reopens it. In dev trees, update via git pull instead.</p>
       <div id="settings-form"><p class="dim">Loading settings…</p></div>
       <details style="margin-top:14px">
         <summary class="dim" style="cursor:pointer">Per-character voice speed &amp; pronunciations</summary>
@@ -638,16 +648,7 @@
       <div class="row" style="margin-top:6px">
         <button id="su-resolve" class="small">Resolve blocking issues</button>
       </div>
-      <h2 style="margin-top:18px">App updates</h2>
-      <div class="row" style="align-items:center;flex-wrap:wrap">
-        <label><input type="checkbox" id="upd-auto-check"> Check for updates automatically</label>
-        <label><input type="checkbox" id="upd-auto-install"> Install automatically when idle (never mid-render)</label>
-      </div>
-      <div class="row" style="margin-top:6px;align-items:center">
-        <button id="upd-check-now" class="small">Check now</button>
-        <span id="upd-status" class="dim"></span>
-      </div>
-      <p class="hint">Checks the latest GitHub release. Installing downloads the hash-verified Setup.exe, closes the app, installs, and reopens it. In dev trees, update via git pull instead.</p>
+      <!-- App updates live in the Settings tab. -->
       <h2 style="margin-top:18px">API models (optional)</h2>
       <p class="dim">Hosted APIs replace the local models per service (script, stills, video, voice). Keys live in Settings → APIs and are stored only on this machine; leave them blank to stay local.</p>
       <div class="row" style="margin-top:6px">
