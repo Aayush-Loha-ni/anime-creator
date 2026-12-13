@@ -126,6 +126,9 @@ def fetch_release_json():
         raise UpdateError("GitHub returned an unexpected response") from e
 
 
+_MAX_DOWNLOAD_BYTES = 1_000_000_000
+
+
 def download_verified(work_dir):
     """Download + hash-verify the latest Setup.exe into work_dir.
 
@@ -160,9 +163,18 @@ def download_verified(work_dir):
                           headers=asset_headers(), follow_redirects=True,
                           timeout=httpx.Timeout(300, connect=10)) as resp:
             resp.raise_for_status()  # never install an HTTP error body
+            _n = 0
             with open(part, "wb") as f:
                 for chunk in resp.iter_bytes(1024 * 1024):
+                    _n += len(chunk)
+                    if _n > _MAX_DOWNLOAD_BYTES:
+                        raise UpdateError(
+                            f"update download exceeded "
+                            f"{_MAX_DOWNLOAD_BYTES} bytes -- aborted")
                     f.write(chunk)
+    except UpdateError:
+        part.unlink(missing_ok=True)
+        raise
     except httpx.HTTPError as e:
         part.unlink(missing_ok=True)
         raise UpdateError(f"update download failed: {e}") from e

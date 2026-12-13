@@ -974,6 +974,8 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
                                 active_check=get_store().has_active)
                         except updater_mod.UpdateError as e:
                             logger.warning("auto-update postponed: %s", e)
+            except updater_mod.UpdateError as e:
+                logger.warning("update check skipped: %s", e)
             except Exception:
                 logger.exception("update watch tick failed")
             time.sleep(_UPDATE_INTERVAL_S)
@@ -1015,8 +1017,12 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
                                        name="anime-eager-start").start()
             except Exception:
                 logger.exception("eager service start skipped")
+        # Watcher runs only in the installed app: dev trees update via git
+        # pull, and a stray thread here would fire real network checks
+        # during test runs (and log-spam there).
         global _UPDATE_WATCHER_STARTED
-        if not _UPDATE_WATCHER_STARTED:
+        if not _UPDATE_WATCHER_STARTED \
+                and updater_mod.packaged_app_dir() is not None:
             _UPDATE_WATCHER_STARTED = True
             threading.Thread(target=_update_watcher, daemon=True,
                              name="anime-update-watch").start()
@@ -1119,6 +1125,10 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
         the novel folder (junction escapes refused) and name a file --
         directories are refused so a stray selection can't wipe a tree."""
         novel = _get_novel_or_404(novel_id, root=root)
+        if get_store().has_active_for_novel(novel_id):
+            raise HTTPException(409, "a render for this novel is in "
+                            "progress -- cancel or wait for it, then "
+                            "delete files")
         deleted, errors = [], []
         for rel in req.paths or []:
             try:

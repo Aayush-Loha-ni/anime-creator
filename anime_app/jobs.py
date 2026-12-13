@@ -606,6 +606,13 @@ class JobStore:
             self._cancel_autoshutdown()
         return [self.get(j) for j in jobs], deduped
 
+    def has_active_for_novel(self, novel):
+        with self._lock, self._conn() as c:
+            row = c.execute(
+                "SELECT COUNT(*) FROM jobs WHERE novel=? "
+                "AND status IN ('queued','running')", (novel,)).fetchone()
+            return bool(row and row[0])
+
     def find_active(self, novel, chapter):
         with self._lock, self._conn() as c:
             row = c.execute(

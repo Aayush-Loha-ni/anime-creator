@@ -541,6 +541,62 @@ class JobLifecycleTests(AnimeAppCase):
         self.assertTrue(keep.exists())
         self.assertTrue(outside.exists())
 
+    def test_project_delete_refused_while_render_active(self):
+        (self.novel / "images").mkdir(parents=True, exist_ok=True)
+        victim = self.novel / "images" / "a.png"
+        victim.write_bytes(b"x")
+        with self.make_client("sleep") as client:
+            self.store.create("testnovel", 1)
+            self.assertTrue(self.store.has_active_for_novel("testnovel"))
+            self.assertFalse(self.store.has_active_for_novel("other"))
+            r = client.request("DELETE", "/api/projects/testnovel/files",
+                                 json={"paths": ["images/a.png"]})
+            self.assertEqual(r.status_code, 409, r.text)
+        self.assertTrue(victim.exists())
+
+    def test_update_download_aborts_over_size_cap(self):
+        import updater as upd
+
+        class _Resp:
+            text = ("a" * 64) + "  AnimeApp-Setup.exe\n"
+
+            def raise_for_status(self):
+                pass
+
+        class _Client:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def get(self, url):
+                return _Resp()
+
+        class _Stream:
+            def __enter__(self):
+                r = _Resp()
+                r.iter_bytes = lambda n: [b"x" * 20]
+                return r
+
+            def __exit__(self, *a):
+                return False
+
+        info = {"version": "9.9.9", "setup": {"url": "http://x/setup"},
+                "sums_url": "http://x/sums"}
+        work = self.tmp / "dl"
+        with mock.patch.object(upd, "fetch_release_json",
+                               return_value={}), \
+                mock.patch.object(upd, "parse_release", return_value=info), \
+                mock.patch.object(upd, "_MAX_DOWNLOAD_BYTES", 10), \
+                mock.patch.object(upd.httpx, "Client",
+                                  return_value=_Client()), \
+                mock.patch.object(upd.httpx, "stream",
+                                  return_value=_Stream()):
+            with self.assertRaises(upd.UpdateError):
+                upd.download_verified(work)
+        self.assertFalse((work / (upd.SETUP_ASSET + ".part")).exists())
+
     def test_autoshutdown_reconfigure_cancels_pending(self):
         cmds = []
         with mock.patch.object(autoshutdown, "_run_cmd", cmds.append), \
