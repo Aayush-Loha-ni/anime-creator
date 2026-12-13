@@ -848,6 +848,46 @@ class JobStore:
             row = c.execute("SELECT COUNT(*) FROM jobs WHERE status='queued'").fetchone()
             return not row or row[0] == 0
 
+    def _chain_next_render(self, job):
+        """Auto-queue the next unrendered chapter for the shutdown countdown.
+
+        The just-completed job counts as the first of the N (autoshutdown
+        counts completions from configure() time), so enabling N=3 while
+        ch17 renders chains 18 and 19, then the threshold fires on the
+        last completion. Returns True when a follow-up job now exists
+        (created here or already queued by the user). Never raises.
+        """
+        try:
+            st = autoshutdown.state()
+            if not st["enabled"] or st["completed"] + 1 >= st["after"]:
+                return False
+            novel_id = job["novel"]
+            platform = job["platform"] or "youtube"
+            novel = novels_module().get_novel(novel_id, root=self.root)
+            if novel is None:
+                return False
+            try:
+                overrides = (json.loads(job["overrides"])
+                             if job.get("overrides") else None)
+            except Exception:
+                overrides = None
+            for ch in chapter_numbers(novel):
+                if ch <= int(job["chapter"]):
+                    continue
+                if _call_with_platform(self.output_finder, novel_id, ch,
+                                       platform):
+                    continue  # already rendered on a previous run
+                self.create_many([(novel_id, ch, job["quality"] or "fast",
+                                   platform, "render", overrides)])
+                logger.info(
+                    "autoshutdown chain: queued chapter %s of %s "
+                    "(render %s of %s before shutdown)",
+                    ch, novel_id, st["completed"] + 1, st["after"])
+                return True
+        except Exception:
+            logger.exception("autoshutdown chain failed")
+        return False
+
     def _claim_next(self):
         with self._lock, self._conn() as c:
             row = c.execute("SELECT id FROM jobs WHERE status='queued' "
@@ -1183,7 +1223,9 @@ class JobStore:
                          finished_at=time.time(),
                          only_status=("running",))
             try:
-                autoshutdown.record_completed(can_trigger=self._queue_empty())
+                chained = self._chain_next_render(job)
+                autoshutdown.record_completed(
+                    can_trigger=not chained and self._queue_empty())
             except Exception:
                 pass  # shutdown scheduling must never affect the job
         elif rc == 0:

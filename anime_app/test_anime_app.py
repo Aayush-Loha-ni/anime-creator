@@ -426,6 +426,45 @@ class JobLifecycleTests(AnimeAppCase):
             autoshutdown.configure(False, 1)
         self.assertFalse(autoshutdown.state()["pending"])
 
+    def test_autoshutdown_chain_queues_next_unrendered_chapter(self):
+        # Enabling N=3 while ch17 renders must chain 18, then 19 (skipping
+        # already-rendered chapters), with the completed job's settings.
+        from types import SimpleNamespace
+        fake_novel = SimpleNamespace(chapter_files=lambda: [
+            Path(f"Chapter {n} - x.txt") for n in (17, 18, 19, 20)])
+        fake_mod = SimpleNamespace(
+            get_novel=lambda nid, root=None: fake_novel)
+        store = JobStore(
+            db_path=self.tmp / "chain.db",
+            command_fn=self.fake_command("ok"),
+            progress_file=self.progress, stop_file=self.stop_file,
+            root=self.root, log_dir=self.tmp / "logs",
+            output_finder=lambda n, c, p="youtube":
+                Path("done.mp4") if c == 18 else None)
+        try:
+            job = {"novel": "testnovel", "chapter": 17, "platform": "youtube",
+                   "quality": "fast",
+                   "overrides": json.dumps({"voice_speed": 1.1})}
+            with mock.patch.object(jobs_mod, "novels_module",
+                                   return_value=fake_mod):
+                autoshutdown.configure(True, 3)
+                self.assertTrue(store._chain_next_render(job))
+                queued = store.find_active("testnovel", 19)
+                self.assertIsNotNone(queued)
+                self.assertEqual(queued["kind"], "render")
+                self.assertEqual(json.loads(queued["overrides"]),
+                                 {"voice_speed": 1.1})
+                self.assertIsNone(store.find_active("testnovel", 18))
+                # Countdown exhausted (completed+1 >= after): no chain.
+                autoshutdown.configure(True, 1)
+                self.assertFalse(store._chain_next_render(job))
+                # Disabled: no chain either.
+                autoshutdown.configure(False, 3)
+                self.assertFalse(store._chain_next_render(job))
+        finally:
+            store.stop()
+            autoshutdown.configure(False, 1)
+
     def test_autoshutdown_reconfigure_cancels_pending(self):
         cmds = []
         with mock.patch.object(autoshutdown, "_run_cmd", cmds.append), \

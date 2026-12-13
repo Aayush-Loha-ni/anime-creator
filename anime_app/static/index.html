@@ -480,10 +480,10 @@
       <p id="job-error" class="err"></p>
       <div style="text-align:right"><button type="button" id="log-toggle" class="small btn-ghost" aria-expanded="true">Log ▾</button></div>
       <div class="row autoshutdown-row" style="align-items:center;margin-top:8px">
-        <input type="checkbox" id="autoshutdown-enabled" class="autoshutdown-enabled" aria-label="Shut down after N completed renders">
+        <input type="checkbox" id="autoshutdown-enabled" class="autoshutdown-enabled" aria-label="Shut down after N renders, auto-starting the next chapter each time">
         <label for="autoshutdown-enabled" style="margin:0">Shut down after</label>
         <input id="autoshutdown-after" class="autoshutdown-after" type="number" min="1" max="99" value="1" style="width:64px;flex:none" aria-label="Completed renders before shutdown">
-        <span class="dim">completed render(s)</span>
+        <span class="dim">render(s) — next chapter auto-starts</span>
       </div>
       <p class="hint autoshutdown-note" id="autoshutdown-note" hidden></p>
       <pre id="log" class="log">Log will appear here while rendering…</pre>
@@ -541,10 +541,10 @@
       </div>
       <p id="studio-ready-mini" class="dim" style="margin-top:8px">Readiness: not checked yet for this selection.</p>
       <div class="row autoshutdown-row" style="align-items:center;margin-top:8px">
-        <input type="checkbox" id="autoshutdown-enabled-studio" class="autoshutdown-enabled" aria-label="Shut down after N completed renders">
+        <input type="checkbox" id="autoshutdown-enabled-studio" class="autoshutdown-enabled" aria-label="Shut down after N renders, auto-starting the next chapter each time">
         <label for="autoshutdown-enabled-studio" style="margin:0">Shut down after</label>
         <input id="autoshutdown-after-studio" class="autoshutdown-after" type="number" min="1" max="99" value="1" style="width:64px;flex:none" aria-label="Completed renders before shutdown">
-        <span class="dim">completed render(s)</span>
+        <span class="dim">render(s) — next chapter auto-starts</span>
       </div>
       <p class="hint autoshutdown-note" id="autoshutdown-note-studio" hidden></p>
     </section>
@@ -982,15 +982,19 @@ if ($("theme-toggle")) $("theme-toggle").addEventListener("click", () => {
   let on = savedOn === "1";
   let afterN = Math.max(1, parseInt(savedAfter || "1", 10) || 1);
   let pending = false;
-  function apply(v, n, p) {
+  let doneCount = 0;
+  function apply(v, n, p, done) {
     on = !!v; pending = !!p;
     if (n) afterN = n;
+    if (typeof done === "number") doneCount = done;
     chks.forEach(c => { c.checked = on; });
     inps.forEach(i => { i.value = String(afterN); i.disabled = !on; });
     notes.forEach(note => {
-      note.hidden = !pending;
+      const showProg = on && !pending && doneCount > 0;
+      note.hidden = !(pending || showProg);
       note.style.color = pending ? "var(--warn-txt)" : "";
       if (pending) note.textContent = "Shutdown scheduled - uncheck to cancel";
+      else if (showProg) note.textContent = `${doneCount} of ${afterN} render(s) done - the next chapter starts automatically`;
     });
   }
   function persist() {
@@ -1016,7 +1020,7 @@ if ($("theme-toggle")) $("theme-toggle").addEventListener("click", () => {
       const r = await api("/api/settings/autoshutdown");
       const d = await r.json().catch(() => ({}));
       if (gen !== loadGen || userInteracted) return;
-      if (typeof d.enabled === "boolean") { apply(d.enabled, d.after, d.pending); persist(); }
+      if (typeof d.enabled === "boolean") { apply(d.enabled, d.after, d.pending, d.completed); persist(); }
     } catch (e) { /* server unreachable: keep the persisted local state */ }
   }
   pullServerState();
@@ -1031,13 +1035,13 @@ if ($("theme-toggle")) $("theme-toggle").addEventListener("click", () => {
       if (pending && !chk.checked) {
         const r = await api("/api/settings/autoshutdown/cancel", { method: "POST" });
         const d = await r.json().catch(() => ({}));
-        apply(d.enabled, d.after, d.pending); persist();
+        apply(d.enabled, d.after, d.pending, d.completed); persist();
         toast("Automatic shutdown cancelled");
       } else {
         apply(chk.checked, afterN, false); persist();
         const d = await sync(chk.checked, afterN);
-        apply(d.enabled, d.after, d.pending); persist();
-        toast(chk.checked ? `Will shut down after ${afterN} completed render(s) (2-minute warning, cancellable)`
+        apply(d.enabled, d.after, d.pending, d.completed); persist();
+        toast(chk.checked ? `Will shut down after ${afterN} render(s) - the next chapter starts automatically (2-minute warning, cancellable)`
                           : "Automatic shutdown off");
       }
     } catch (e) {
@@ -1049,7 +1053,7 @@ if ($("theme-toggle")) $("theme-toggle").addEventListener("click", () => {
     const n = Math.max(1, parseInt(inp.value || "1", 10) || 1);
     afterN = n; persist();
     if (!on) { apply(on, n, pending); return; }
-    try { const d = await sync(true, n); apply(d.enabled, d.after, d.pending); persist(); }
+    try { const d = await sync(true, n); apply(d.enabled, d.after, d.pending, d.completed); persist(); }
     catch (e) { toast("Could not update auto-shutdown setting: " + (e.message || e), "err"); }
   }));
 })();
