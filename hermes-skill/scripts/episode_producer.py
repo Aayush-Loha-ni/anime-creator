@@ -214,6 +214,7 @@ def load_config():
         "h3_final_frames": 243,
         "h3_final_fps": 24,
         "h3_audio_vae": "minimax_h3_audio_vae_fp32.safetensors",
+        "h3_generate_audio": False,  # clip audio is always discarded (TTS voice)
         "h3_turbo_lora": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
         "h3_turbo_strength": 1.0,
         "h3_encoder_device": "default",
@@ -6126,11 +6127,11 @@ def stage_comfy_input(src_path):
 
 # --- Video Generator (MiniMax H3 Ref2VA pruned-int8, Tomw852 recipe) --
 def h3_dims(quality=None):
-    """H3 dims per tier (divisible by 32). Fast 540p draft, final 720p."""
+    """H3 dims per tier (divisible by 32). Fast = template 480p, final 720p."""
     q = (quality or CONFIG.get("quality", "fast")).lower()
     if q == "final":
         return 1280, 720
-    return 960, 544
+    return 864, 480
 
 
 def _h3_cfg(quality: str) -> dict:
@@ -6144,15 +6145,23 @@ def _h3_cfg(quality: str) -> dict:
 
     Resolution is NOT raised: the official template runs at 0.4 MP (864x480),
     SMALLER than the 960x544 this used, and it worked there — so canvas size
-    was never the cause.
+    was never the cause. Fast tier now uses that template canvas: at
+    960x544 the board peaked ~15.4GB and comfy-aimdo aborted the backend
+    every few clips (ch15/16/17 recovery cycles).
+
+    Audio is OFF by default (h3_generate_audio): H3 generates an audio
+    track the pipeline always discards (voice is TTS; assembly strips clip
+    audio), so the fp32 audio VAE only spent VRAM toward the same aborts.
     """
+    _audio_vae = (CONFIG.get("h3_audio_vae", "minimax_h3_audio_vae_fp32.safetensors")
+                  if CONFIG.get("h3_generate_audio", False) else "")
     q = (quality or "fast").lower()
     if q == "final":
         return {
             "checkpoint": CONFIG.get("h3_final_checkpoint", "minimax_h3_ref2va_pruned_int8_convrot.safetensors"),
             "text_encoder": CONFIG.get("h3_text_encoder", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
             "vae": CONFIG.get("h3_vae", "minimax_h3_video_vae_int8_convrot.safetensors"),
-            "audio_vae": CONFIG.get("h3_audio_vae", "minimax_h3_audio_vae_fp32.safetensors"),
+            "audio_vae": _audio_vae,
             "steps": int(CONFIG.get("h3_final_steps", 4)),
             "frames": int(CONFIG.get("h3_final_frames", 243)),
             "fps": int(CONFIG.get("h3_final_fps", 24)),
@@ -6166,11 +6175,11 @@ def _h3_cfg(quality: str) -> dict:
         "checkpoint": CONFIG.get("h3_checkpoint", "minimax_h3_ref2va_pruned_int8_convrot.safetensors"),
         "text_encoder": CONFIG.get("h3_text_encoder", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"),
         "vae": CONFIG.get("h3_vae", "minimax_h3_video_vae_int8_convrot.safetensors"),
-        "audio_vae": CONFIG.get("h3_audio_vae", "minimax_h3_audio_vae_fp32.safetensors"),
+        "audio_vae": _audio_vae,
         "steps": int(CONFIG.get("h3_steps", 4)),
         "frames": int(CONFIG.get("h3_frames", 124)),
         "fps": int(CONFIG.get("h3_fps", 24)),
-        "width": 960, "height": 544,
+        "width": 864, "height": 480,
         "sampler": str(CONFIG.get("h3_sampler", "res_multistep")),
         "scheduler": str(CONFIG.get("h3_scheduler", "simple")),
         "encoder_device": str(CONFIG.get("h3_encoder_device", "default")),

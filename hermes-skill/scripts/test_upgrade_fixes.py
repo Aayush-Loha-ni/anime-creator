@@ -2811,7 +2811,17 @@ class H3RecipeTests(unittest.TestCase):
     def test_official_recipe_values(self):
         cfg = ep._h3_cfg("fast")
         self.assertEqual(cfg["vae"], "minimax_h3_video_vae_int8_convrot.safetensors")
-        self.assertEqual(cfg["audio_vae"], "minimax_h3_audio_vae_fp32.safetensors")
+        # Audio off by default: clip audio is always discarded (TTS voice),
+        # and the fp32 audio VAE spent VRAM toward comfy-aimdo aborts.
+        self.assertEqual(cfg["audio_vae"], "")
+        with mock.patch.dict(ep.CONFIG, {"h3_generate_audio": True}):
+            self.assertEqual(ep._h3_cfg("fast")["audio_vae"],
+                             "minimax_h3_audio_vae_fp32.safetensors")
+        # Fast tier runs the official template canvas (0.4 MP), not 960x544:
+        # at the larger canvas H3 peaked ~15.4GB and aborted every few clips.
+        self.assertEqual((cfg["width"], cfg["height"]), (864, 480))
+        self.assertEqual(ep.h3_dims("fast"), (864, 480))
+        self.assertEqual(ep.h3_dims("final"), (1280, 720))
         # 4 since 2026-12-09 (owner-directed): the loaded turbo LoRA is
         # native-4-step; 20 steps was the no-LoRA Comfy-Org recipe.
         self.assertEqual(cfg["steps"], 4)
@@ -2902,13 +2912,17 @@ class H3RecipeTests(unittest.TestCase):
 
     def test_audio_branch_is_wired(self):
         """Ref2VA is video AND audio; the official template wires the audio
-        VAE and decodes it."""
+        VAE and decodes it. The branch stays wired but is off by default
+        (clip audio is always discarded downstream)."""
         import inspect
         self.assertIn("VAEDecodeAudio", inspect.getsource(ep._try_h3_clip))
         self.assertIn('_h3_inputs["audio_vae"] = ["8", 0]',
                       inspect.getsource(ep._try_h3_clip))
-        self.assertTrue(ep._h3_cfg("fast")["audio_vae"],
-                        "the audio VAE must be configured")
+        self.assertFalse(ep._h3_cfg("fast")["audio_vae"],
+                         "audio generation must default off (discarded audio)")
+        with mock.patch.dict(ep.CONFIG, {"h3_generate_audio": True}):
+            self.assertTrue(ep._h3_cfg("fast")["audio_vae"],
+                            "h3_generate_audio must re-enable the audio VAE")
 
     def test_removed_lora_keys_are_not_in_the_model_map(self):
         """A stale key here would make the model audit look for a file the
