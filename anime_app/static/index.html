@@ -146,6 +146,10 @@
   .proj-file .fi-aud { color:var(--ok); } .proj-file .fi-txt { color:var(--muted); }
   .proj-file-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:inherit; }
   .proj-file-size { font-size:12px; color:var(--faint); font-variant-numeric:tabular-nums; flex:none; }
+  .proj-filerow { display:flex; align-items:center; gap:8px; }
+  .proj-filerow .proj-file { flex:1; min-width:0; }
+  .proj-select { flex:none; width:16px; height:16px; margin:0; }
+  .proj-delete { flex:none; }
   .proj-more { margin-top:var(--sp-3); }
   .proj-empty { text-align:center; padding:var(--sp-7) var(--sp-4); color:var(--muted); border:1px dashed var(--line2); border-radius:14px; }
   button.proj-icon { border:1px solid var(--line); cursor:pointer; font:inherit; padding:0; transition:border-color .12s ease; }
@@ -634,6 +638,16 @@
       <div class="row" style="margin-top:6px">
         <button id="su-resolve" class="small">Resolve blocking issues</button>
       </div>
+      <h2 style="margin-top:18px">App updates</h2>
+      <div class="row" style="align-items:center;flex-wrap:wrap">
+        <label><input type="checkbox" id="upd-auto-check"> Check for updates automatically</label>
+        <label><input type="checkbox" id="upd-auto-install"> Install automatically when idle (never mid-render)</label>
+      </div>
+      <div class="row" style="margin-top:6px;align-items:center">
+        <button id="upd-check-now" class="small">Check now</button>
+        <span id="upd-status" class="dim"></span>
+      </div>
+      <p class="hint">Checks the latest GitHub release. Installing downloads the hash-verified Setup.exe, closes the app, installs, and reopens it. In dev trees, update via git pull instead.</p>
       <h2 style="margin-top:18px">API models (optional)</h2>
       <p class="dim">Hosted APIs replace the local models per service (script, stills, video, voice). Keys live in Settings → APIs and are stored only on this machine; leave them blank to stay local.</p>
       <div class="row" style="margin-top:6px">
@@ -1570,11 +1584,14 @@ async function loadProjectFiles(novelId, dir, offset) {
     const data = await (await api(`/api/projects/${encodeURIComponent(novelId)}/files?${qs}`)).json();
     if (host._req !== reqToken) return;  // a newer click superseded this load
     const rows = (data.files || []).map(f => `
-      <a class="proj-file" target="_blank" rel="noopener" href="/api/projects/${encodeURIComponent(novelId)}/file?path=${encodeURIComponent(f.path)}">
-        ${projFileIcon(f.path)}
-        <span class="proj-file-name mono">${esc(f.path)}</span>
-        <span class="proj-file-size">${fmtBytes(f.size_bytes)}</span>
-      </a>`).join("");
+      <div class="proj-filerow">
+        <input type="checkbox" class="proj-select" data-path="${esc(f.path)}" aria-label="Select ${esc(f.path)}">
+        <a class="proj-file" target="_blank" rel="noopener" href="/api/projects/${encodeURIComponent(novelId)}/file?path=${encodeURIComponent(f.path)}">
+          ${projFileIcon(f.path)}
+          <span class="proj-file-name mono">${esc(f.path)}</span>
+          <span class="proj-file-size">${fmtBytes(f.size_bytes)}</span>
+        </a>
+      </div>`).join("");
     const shown = offset + (data.files || []).length;
     const more = shown < data.total
       ? `<button type="button" class="small proj-more" data-more>Show more (${shown.toLocaleString()} of ${data.total.toLocaleString()})</button>` : "";
@@ -1582,8 +1599,42 @@ async function loadProjectFiles(novelId, dir, offset) {
       moreBtn.insertAdjacentHTML("beforebegin", rows);
       moreBtn.outerHTML = more;
     } else {
-      const head = `<div class="proj-files-head"><span class="proj-files-title">${esc(dir)}/</span><span class="proj-files-count">${data.total.toLocaleString()} file${data.total === 1 ? "" : "s"}</span></div>`;
+      const head = `<div class="proj-files-head"><span class="proj-files-title">${esc(dir)}/</span><span class="proj-files-count">${data.total.toLocaleString()} file${data.total === 1 ? "" : "s"}</span><label class="dim" style="margin-left:auto"><input type="checkbox" class="proj-selall"> Select shown</label><button type="button" class="small proj-delete" disabled>Delete selected (0)</button></div>`;
       host.innerHTML = head + (rows || `<p class="dim" style="margin:10px 0 0">No files in ${esc(dir)}/ yet.</p>`) + more;
+    }
+    if (!offset && !host._selWired) {
+      host._selWired = true;
+      const syncDel = () => {
+        const n = host.querySelectorAll(".proj-select:checked").length;
+        const btn = host.querySelector(".proj-delete");
+        if (btn) { btn.disabled = !n; btn.textContent = `Delete selected (${n})`; }
+      };
+      host.addEventListener("change", ev => {
+        if (ev.target.classList.contains("proj-selall")) {
+          host.querySelectorAll(".proj-select").forEach(c => { c.checked = ev.target.checked; });
+        }
+        syncDel();
+      });
+      host.addEventListener("click", async ev => {
+        const btn = ev.target.closest(".proj-delete");
+        if (!btn || btn.disabled) return;
+        const paths = [...host.querySelectorAll(".proj-select:checked")].map(c => c.dataset.path);
+        if (!paths.length || !confirm(`Delete ${paths.length} file(s)? This cannot be undone.`)) return;
+        btn.disabled = true;
+        try {
+          const r = await api(`/api/projects/${encodeURIComponent(novelId)}/files`,
+            { method: "DELETE", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ paths }) });
+          const d = await r.json().catch(() => ({}));
+          const del = (d.deleted || []).length, errs = (d.errors || []).length;
+          toast(errs ? `Deleted ${del} file(s); ${errs} failed` : `Deleted ${del} file(s)`,
+                errs ? "err" : "ok");
+          loadProjectFiles(novelId, dir, 0);
+        } catch (e) {
+          btn.disabled = false;
+          toast("Delete failed: " + (e.message || e), "err");
+        }
+      });
     }
     const nb = host.querySelector("[data-more]");
     if (nb) nb.onclick = () => loadProjectFiles(novelId, dir, shown);
@@ -2972,6 +3023,27 @@ async function loadMusicTracks(preselect) {
     if (sel && !sel.options.length) sel.innerHTML = '<option value="">(music unavailable — dashboard down?)</option>';
   }
 }
+async function loadUpdateSettings() {
+  try {
+    const d = await (await fetch("/api/update/settings")).json();
+    const ac = $("upd-auto-check"), ai = $("upd-auto-install"), st = $("upd-status");
+    if (ac) ac.checked = d.auto_check !== false;
+    if (ai) ai.checked = !!d.auto_install;
+    if (st) st.textContent = `Version ${d.current || ""}${d.installable ? "" : " · dev build (update via git pull)"}`;
+    return d;
+  } catch (e) { return null; }
+}
+async function saveUpdateSettings() {
+  const body = { auto_check: $("upd-auto-check").checked,
+                 auto_install: $("upd-auto-install").checked };
+  try {
+    await api("/api/update/settings", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body) });
+  } catch (e) {
+    toast("Could not save update settings: " + (e.message || e), "err");
+  }
+}
 async function checkForUpdate(manual) {
   try {
     const r = await fetch("/api/update/check");
@@ -3091,9 +3163,12 @@ document.addEventListener("visibilitychange", () => {
   setupDetect();
   refreshSettings();
   loadDownloads();
-  checkForUpdate();
+  loadUpdateSettings().then(d => { if (!d || d.auto_check !== false) checkForUpdate(); });
   $("app-version").addEventListener("click", () => checkForUpdate(true));
   $("update-install").addEventListener("click", installUpdate);
+  $("upd-auto-check")?.addEventListener("change", saveUpdateSettings);
+  $("upd-auto-install")?.addEventListener("change", saveUpdateSettings);
+  $("upd-check-now")?.addEventListener("click", () => checkForUpdate(true));
   const jobs = await refreshJobs();
   setInterval(() => { if (document.hidden) return; refreshJobs(); refreshOutputs(); }, 15000);
   attachActiveJob(jobs);  // resume showing a render already in progress

@@ -55,6 +55,9 @@ STATIC_INDEX = HERE / "static" / "index.html"
 KIT_DIR = HERE / "kits"
 POLL_AFTER_SEC = 3
 APP_VERSION = "2.6.1"  # bump at release time; /api/update/check compares against this
+_UPDATE_FIRST_DELAY_S = 20
+_UPDATE_INTERVAL_S = 6 * 3600
+_UPDATE_WATCHER_STARTED = False
 
 _ALLOWED_HOSTS = {"127.0.0.1", "localhost", "testserver", "::1", "tauri.localhost"}
 _CLONE_ANALYZE_LOCK = threading.Lock()  # 1-slot: one yt-dlp analysis at a time
@@ -331,6 +334,15 @@ class StartServicesReq(BaseModel):
 class ImportChapterReq(BaseModel):
     text: str = ""
     filename: str | None = None
+
+
+class UpdateSettingsReq(BaseModel):
+    auto_check: bool | None = None
+    auto_install: bool | None = None
+
+
+class DeleteProjectFilesReq(BaseModel):
+    paths: list[str] = Field(default_factory=list, max_length=500)
 
 
 class SceneEditReq(BaseModel):
@@ -942,6 +954,30 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
             return env != "0"
         return not injected_store
 
+    def _update_watcher():
+        # Periodic release check; auto-install only while idle (the install
+        # exits this process to hand over to Setup, and re-checks idleness
+        # after its download before spawning the helper).
+        while True:
+            time.sleep(_UPDATE_FIRST_DELAY_S)
+            try:
+                st = updater_mod.load_update_settings()
+                if st["auto_check"]:
+                    info = updater_mod.parse_release(
+                        updater_mod.fetch_release_json())
+                    if updater_mod.decide_auto_install(
+                            st, info, APP_VERSION, get_store().has_active()):
+                        logger.info("auto-installing update v%s",
+                                    info["version"])
+                        try:
+                            updater_mod.install_latest(
+                                active_check=get_store().has_active)
+                        except updater_mod.UpdateError as e:
+                            logger.warning("auto-update postponed: %s", e)
+            except Exception:
+                logger.exception("update watch tick failed")
+            time.sleep(_UPDATE_INTERVAL_S)
+
     @asynccontextmanager
     async def lifespan(app):
         get_store().start()
@@ -979,6 +1015,11 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
                                        name="anime-eager-start").start()
             except Exception:
                 logger.exception("eager service start skipped")
+        global _UPDATE_WATCHER_STARTED
+        if not _UPDATE_WATCHER_STARTED:
+            _UPDATE_WATCHER_STARTED = True
+            threading.Thread(target=_update_watcher, daemon=True,
+                             name="anime-update-watch").start()
         yield
         # Store first: it writes stop.requested and kills the producer
         # tree synchronously. The supervisor's stop can take up to its
@@ -1071,6 +1112,30 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
         return FileResponse(target, headers={
             "Content-Security-Policy": "sandbox",
             "X-Content-Type-Options": "nosniff"})
+
+    @app.delete("/api/projects/{novel_id}/files")
+    def delete_project_files(novel_id: str, req: DeleteProjectFilesReq):
+        """Delete selected project files. Every path must resolve inside
+        the novel folder (junction escapes refused) and name a file --
+        directories are refused so a stray selection can't wipe a tree."""
+        novel = _get_novel_or_404(novel_id, root=root)
+        deleted, errors = [], []
+        for rel in req.paths or []:
+            try:
+                target, _nroot = _project_resolve(novel, root, rel)
+            except HTTPException:
+                errors.append({"path": rel,
+                               "error": "outside the novel folder"})
+                continue
+            if not target.is_file():
+                errors.append({"path": rel, "error": "not a file"})
+                continue
+            try:
+                target.unlink()
+                deleted.append(rel)
+            except OSError as e:
+                errors.append({"path": rel, "error": str(e)})
+        return {"deleted": deleted, "errors": errors}
 
     @app.post("/api/projects/{novel_id}/open-folder")
     def project_open_folder(novel_id: str, path: str = ""):
@@ -1999,6 +2064,19 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
         except updater_mod.UpdateError as e:
             raise HTTPException(502, f"update failed: {e}")
         return {"ok": True, "version": info["version"], "restarting": True}
+
+    @app.get("/api/update/settings")
+    def update_settings_get():
+        return {**updater_mod.load_update_settings(),
+                "current": APP_VERSION,
+                "installable": updater_mod.packaged_app_dir() is not None}
+
+    @app.post("/api/update/settings")
+    def update_settings_post(req: UpdateSettingsReq):
+        saved = updater_mod.save_update_settings(
+            {k: v for k, v in req.model_dump().items() if v is not None})
+        return {**saved, "current": APP_VERSION,
+                "installable": updater_mod.packaged_app_dir() is not None}
 
     @app.post("/api/issues/resolve-native")
     def resolve_issues_native(request: Request):

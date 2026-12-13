@@ -465,6 +465,82 @@ class JobLifecycleTests(AnimeAppCase):
             store.stop()
             autoshutdown.configure(False, 1)
 
+    def test_update_settings_roundtrip_and_decide(self):
+        import updater as upd
+        target = self.tmp / "update_settings.json"
+        with mock.patch.object(upd, "SETTINGS_FILE", target):
+            self.assertEqual(upd.load_update_settings(),
+                             {"auto_check": True, "auto_install": False})
+            saved = upd.save_update_settings(
+                {"auto_install": True, "bogus": 1})
+            self.assertEqual(saved,
+                             {"auto_check": True, "auto_install": True})
+            self.assertEqual(upd.load_update_settings(), saved)
+            target.write_text("{corrupt", encoding="utf-8")
+            self.assertEqual(upd.load_update_settings(),
+                             {"auto_check": True, "auto_install": False})
+        info = {"version": "9.9.9", "setup": {"name": "x", "url": "u"}}
+        self.assertTrue(upd.decide_auto_install(
+            {"auto_install": True}, info, "2.6.1", False))
+        self.assertFalse(upd.decide_auto_install(
+            {"auto_install": True}, info, "2.6.1", True))
+        self.assertFalse(upd.decide_auto_install(
+            {"auto_install": False}, info, "2.6.1", False))
+        self.assertFalse(upd.decide_auto_install(
+            {"auto_install": True}, {**info, "version": "2.6.1"},
+            "2.6.1", False))
+        self.assertFalse(upd.decide_auto_install(
+            {"auto_install": True},
+            {"version": "9.9.9", "setup": None}, "2.6.1", False))
+
+    def test_update_install_guard_postpones_when_render_starts(self):
+        import updater as upd
+        info = {"version": "9.9.9", "setup": {"name": "x", "url": "u"}}
+        with mock.patch.object(upd, "packaged_app_dir",
+                               return_value=Path("C:/app")), \
+                mock.patch.object(upd, "download_verified",
+                                  return_value=(Path("setup.exe"), info)), \
+                mock.patch.object(upd, "spawn_helper") as spawn, \
+                mock.patch.object(upd, "schedule_exit"):
+            with self.assertRaises(upd.UpdateError):
+                upd.install_latest(active_check=lambda: True)
+            spawn.assert_not_called()
+
+    def test_update_settings_endpoints(self):
+        import updater as upd
+        target = self.tmp / "update_settings.json"
+        with mock.patch.object(upd, "SETTINGS_FILE", target):
+            with self.make_client() as client:
+                r = client.get("/api/update/settings")
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertTrue(r.json()["auto_check"])
+                r = client.post("/api/update/settings",
+                                json={"auto_install": True})
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertTrue(r.json()["auto_install"])
+                r = client.get("/api/update/settings")
+                self.assertTrue(r.json()["auto_install"])
+
+    def test_project_files_delete_confined(self):
+        (self.novel / "images").mkdir(parents=True, exist_ok=True)
+        victim = self.novel / "images" / "a.png"
+        victim.write_bytes(b"x")
+        keep = self.novel / "images" / "b.txt"
+        keep.write_text("keep", encoding="utf-8")
+        outside = self.tmp / "escape.txt"
+        outside.write_text("outside", encoding="utf-8")
+        with self.make_client() as client:
+            r = client.request(
+                "DELETE", "/api/projects/testnovel/files",
+                json={"paths": ["images/a.png", "../escape.txt", "images"]})
+            self.assertEqual(r.status_code, 200, r.text)
+            d = r.json()
+            self.assertEqual(d["deleted"], ["images/a.png"])
+            self.assertEqual(len(d["errors"]), 2)
+        self.assertFalse(victim.exists())
+        self.assertTrue(keep.exists())
+        self.assertTrue(outside.exists())
+
     def test_autoshutdown_reconfigure_cancels_pending(self):
         cmds = []
         with mock.patch.object(autoshutdown, "_run_cmd", cmds.append), \

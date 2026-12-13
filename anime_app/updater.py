@@ -14,6 +14,7 @@ path once the repo is public. shortcut: no download progress -- the install
 request simply takes as long as the download does.
 """
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -215,10 +216,61 @@ def schedule_exit(delay=2.0):
     threading.Thread(target=_exit, daemon=True).start()
 
 
-def install_latest():
+SETTINGS_FILE = HERE / "update_settings.json"
+_DEFAULT_UPDATE_SETTINGS = {"auto_check": True, "auto_install": False}
+_UPDATE_LOCK = threading.Lock()
+
+
+def load_update_settings():
+    """Persisted update preferences; defaults on any doubt."""
+    try:
+        d = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return dict(_DEFAULT_UPDATE_SETTINGS)
+    out = dict(_DEFAULT_UPDATE_SETTINGS)
+    if isinstance(d, dict):
+        for k in out:
+            if isinstance(d.get(k), bool):
+                out[k] = d[k]
+    return out
+
+
+def save_update_settings(patch):
+    """Merge bool keys only, atomically. Returns the new settings."""
+    with _UPDATE_LOCK:
+        cur = load_update_settings()
+        for k in cur:
+            if isinstance((patch or {}).get(k), bool):
+                cur[k] = patch[k]
+        tmp = SETTINGS_FILE.with_name(SETTINGS_FILE.name + ".tmp")
+        tmp.write_text(json.dumps(cur), encoding="utf-8")
+        os.replace(tmp, SETTINGS_FILE)
+        return cur
+
+
+def _version_tuple(t):
+    parts = [int(x) for x in re.findall(r"\d+", str(t))[:3]]
+    return (parts + [0, 0, 0])[:3]
+
+
+def decide_auto_install(settings, info, current_version, active):
+    """True only for a newer, downloadable release while the app is idle."""
+    if not settings.get("auto_install") or active or not info:
+        return False
+    if not info.get("setup"):
+        return False
+    latest = info.get("version") or ""
+    return bool(latest) and _version_tuple(latest) > _version_tuple(
+        current_version)
+
+
+def install_latest(active_check=None):
     """Full flow: verify packaged layout, download, spawn helper, exit.
 
-    Returns the parsed release info. Raises UpdateError (user-readable).
+    active_check (callable -> bool), when given, is re-run after the
+    download: a render that started mid-download postpones the install
+    instead of the process exiting under it. Returns the parsed release
+    info. Raises UpdateError (user-readable).
     """
     app_dir = packaged_app_dir()
     if app_dir is None:
@@ -226,6 +278,9 @@ def install_latest():
                           "app -- dev builds update via git pull")
     work_dir = Path(tempfile.gettempdir()) / "anime-app-update"
     setup_exe, info = download_verified(work_dir)
+    if active_check is not None and active_check():
+        raise UpdateError("a render started during the download -- "
+                          "update postponed")
     script = work_dir / "update-helper.ps1"
     script.write_text(helper_script(setup_exe, app_dir), encoding="utf-8")
     spawn_helper(script)
