@@ -1774,6 +1774,31 @@ FAILURE_MODES = {
 
 
 def _launch_detached(cmd, cwd=None):
+    # Scrub the app launcher's PYTHONHOME/PYTHONPATH: the desktop sidecar
+    # sets PYTHONHOME=<embedded python> + PYTHONPATH=<anime_app> so ITS
+    # python works (build_sidecar.py) — inherited by a venv child (ComfyUI,
+    # TTS) it loads the wrong-version stdlib and dies at import ("SRE
+    # module mismatch", every in-app ComfyUI relaunch). Children launched
+    # by absolute exe path need neither variable.
+    _env = {k: v for k, v in os.environ.items() if k != "PYTHONHOME"}
+    _pp = _env.get("PYTHONPATH", "")
+    if _pp:
+        _app_dir = (Path(ROOT) / "anime_app").resolve()
+        _keep = []
+        for _p in _pp.split(os.pathsep):
+            if not _p:
+                continue
+            try:
+                _rp = Path(_p).resolve()
+                if _rp == _app_dir or _app_dir in _rp.parents:
+                    continue
+            except Exception:
+                pass
+            _keep.append(_p)
+        if _keep:
+            _env["PYTHONPATH"] = os.pathsep.join(_keep)
+        else:
+            _env.pop("PYTHONPATH", None)
     try:
         if os.name == "nt":
             # Redirect to a log file instead of inheriting the producer's
@@ -1785,13 +1810,15 @@ def _launch_detached(cmd, cwd=None):
             _fh = open(_log, "ab")
             try:
                 proc = subprocess.Popen(
-                    cmd, cwd=cwd, stdout=_fh, stderr=subprocess.STDOUT,
+                    cmd, cwd=cwd, env=_env, stdout=_fh,
+                    stderr=subprocess.STDOUT,
                     creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
                     close_fds=True)
             finally:
                 _fh.close()
         else:
-            proc = subprocess.Popen(cmd, cwd=cwd, start_new_session=True,
+            proc = subprocess.Popen(cmd, cwd=cwd, env=_env,
+                             start_new_session=True,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return proc
     except Exception as e:

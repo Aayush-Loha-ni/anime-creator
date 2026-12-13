@@ -155,6 +155,10 @@ class LaunchDetachedTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as td, \
                 patch.object(ep, "ROOT", Path(td)), \
+                patch.dict(os.environ,
+                           {"PYTHONHOME": "C:/embedded-python",
+                            "PYTHONPATH": str(Path(td) / "anime_app")
+                            + os.pathsep + "C:/keepme"}), \
                 patch.object(ep.subprocess, "Popen",
                              return_value=_FakeProc([None])) as popen:
             proc = ep._launch_detached(["py", "main.py"])
@@ -163,6 +167,12 @@ class LaunchDetachedTests(unittest.TestCase):
             self.assertIsNotNone(kwargs.get("stdout"))
             self.assertEqual(kwargs.get("stderr"), ep.subprocess.STDOUT)
             self.assertTrue((Path(td) / "_temp" / "comfy_launch.log").is_file())
+            # The desktop sidecar's PYTHONHOME/PYTHONPATH (build_sidecar.py)
+            # must not leak into venv children: ComfyUI died at import with
+            # "SRE module mismatch" from the embedded python's stdlib.
+            self.assertNotIn("PYTHONHOME", kwargs.get("env") or {})
+            self.assertEqual((kwargs.get("env") or {}).get("PYTHONPATH"),
+                             "C:/keepme")
 
 
 class H3VramGateTests(unittest.TestCase):
