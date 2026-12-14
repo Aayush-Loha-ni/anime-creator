@@ -177,6 +177,25 @@ class LaunchDetachedTests(unittest.TestCase):
                              "C:/keepme")
 
 
+class ComfyWaitTests(unittest.TestCase):
+    def test_timeout_with_dead_backend_raises_unreachable(self):
+        # ch20 s5: aimdo aborted ComfyUI mid-prompt; polling timed out and
+        # the callers' dead-backend recovery never fired. A timeout with the
+        # backend down must surface as the unreachable error they catch.
+        with patch.object(httpio, "http_get", return_value={}), \
+                patch.object(ep, "ensure_comfyui", return_value=False), \
+                patch.object(ep.time, "sleep", lambda *_: None):
+            with self.assertRaises(httpio.ComfyUIError) as cm:
+                ep._comfy_wait("pid", 2, 0, "h3")
+        self.assertIn("unreachable", str(cm.exception).lower())
+
+    def test_timeout_with_healthy_backend_returns_none(self):
+        with patch.object(httpio, "http_get", return_value={}), \
+                patch.object(ep, "ensure_comfyui", return_value=True), \
+                patch.object(ep.time, "sleep", lambda *_: None):
+            self.assertIsNone(ep._comfy_wait("pid", 2, 0, "h3"))
+
+
 class ScriptFileTests(unittest.TestCase):
     """A user-supplied script replaces the LLM script phase."""
 

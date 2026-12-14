@@ -1439,6 +1439,15 @@ def _comfy_wait(prompt_id, tries, delay, label):
             return history[prompt_id]
         if _ < tries - 1:
             time.sleep(delay)
+    # A timeout with the backend down is a crash, not slowness: comfy-aimdo
+    # aborts the ComfyUI process mid-prompt and the job never lands, so
+    # polling just runs out. Raise the same unreachable error a refused
+    # connection raises, or the callers' dead-backend recovery (restart +
+    # retry) never fires and the scene dies after its retries (ch20 s5).
+    if not ensure_comfyui():
+        raise httpio.ComfyUIError(
+            0, f"{label}: ComfyUI unreachable at timeout - job "
+               f"{prompt_id} abandoned")
     return None
 
 
@@ -10865,7 +10874,12 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None,
                     log(f"  Scene {scene_num}: cached still head-flagged ({_cwhy}) — kept, flagged", 2)
         else:
             log(f"  Scene {scene_num}: generating reference...", 2)
-            img = generate_image(scene, scene_num, chapter_num)
+            # A timeout with the backend down raises (see _comfy_wait); keep
+            # the one-seed retry below instead of aborting the episode here.
+            try:
+                img = generate_image(scene, scene_num, chapter_num)
+            except httpio.ComfyUIError:
+                img = None
             # One retry on a different seed. A single ComfyUI hiccup used to
             # leave scene_images[si] = None, which then failed the
             # "stills complete on disk" gate and threw away every other
