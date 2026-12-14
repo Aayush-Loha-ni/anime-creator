@@ -355,7 +355,8 @@ class ProducerStateTests(unittest.TestCase):
             self.assertIsNone(ep._PROGRESS_OWNER)
             self.assertEqual(ep._RUN_T0["t"], 0.0)
             self.assertEqual(ep._PHASE_T0, {})
-            inner.assert_called_once_with(1, preserve=False, redo_scene_num=None)
+            inner.assert_called_once_with(1, preserve=False, redo_scene_num=None,
+                                          script_file=None)
             inner.side_effect = RuntimeError("boom")
             with self.assertRaises(RuntimeError):
                 ep.produce_episode(1)

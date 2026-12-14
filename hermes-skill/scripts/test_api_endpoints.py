@@ -535,7 +535,8 @@ class ProducerSettingsTests(unittest.TestCase):
         orig_disk = ep.CONFIG_FILE.read_text(encoding="utf-8")
         seen = {}
 
-        def fake_inner(chapter_num, preserve=False, redo_scene_num=None):
+        def fake_inner(chapter_num, preserve=False, redo_scene_num=None,
+                       script_file=None):
             seen["voice_speed"] = ep.CONFIG.get("voice_speed")
             seen["animation_style"] = ep.CONFIG.get("animation_style")
             return {"ok": True}
