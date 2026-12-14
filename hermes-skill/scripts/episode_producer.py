@@ -3357,9 +3357,25 @@ def restart_comfyui(why="", wait_s=240):
         # up, so the wait loop below spun to its deadline and then started a
         # SECOND ComfyUI on the same port, while the health probe was satisfied
         # by the old one -- reporting a successful restart after a failed kill.
-        log(f"  [WARN] ComfyUI kill failed rc={r.returncode}: "
+        # Not necessarily fatal: rc=255 also means "no running instance"
+        # when the process died between discovery and kill. Let the wait
+        # loop below decide by liveness -- it relaunches when the pid is
+        # really gone and still refuses when taskkill was denied.
+        log(f"  [WARN] ComfyUI kill rc={r.returncode}: "
             f"{(r.stdout + r.stderr).strip()[:110]}")
-        return False
+        # taskkill cannot kill a wedged ComfyUI (aimdo abort leaves the
+        # process listening with a dead worker): it reports "no running
+        # instance" while the pid is alive. TerminateProcess still works
+        # on that state (proven on the ch20 scene-9 wedge).
+        try:
+            import ctypes
+            _k = ctypes.windll.kernel32
+            _h = _k.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
+            if _h:
+                _k.TerminateProcess(_h, 1)
+                _k.CloseHandle(_h)
+        except Exception:
+            pass
     # Wait on the PROCESS, not an HTTP probe: ensure_comfyui() only says
     # "not answering yet", which is not the same as gone, and letting the new
     # instance race the dying one for VRAM is the exact failure this exists to
