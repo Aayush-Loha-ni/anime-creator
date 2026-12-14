@@ -372,8 +372,14 @@ class Wave2Tests(AnimeAppCase):
                 + "B" * 64 + " *AnimeApp-Setup.exe\n")
         self.assertEqual(upd.expected_sha(sums, "AnimeApp-Setup.exe"), "b" * 64)
         self.assertIsNone(upd.expected_sha(sums, "nope.exe"))
-        self.assertIn("/VERYSILENT", upd.helper_script(
-            Path("C:/t/AnimeApp-Setup.exe"), Path("C:/app")))
+        script = upd.helper_script(
+            Path("C:/t/AnimeApp-Setup.exe"), Path("C:/app"))
+        self.assertIn("/VERYSILENT", script)
+        # Relaunch must be verified, not fire-and-forget: health poll +
+        # a log file so a failed update is diagnosable after the fact.
+        self.assertIn("/api/health", script)
+        self.assertIn("update-helper.log", script)
+        self.assertIn("Start-Process", script)
 
     def test_costs_endpoint(self):
         (self.root / "cost_log.json").write_text(json.dumps([

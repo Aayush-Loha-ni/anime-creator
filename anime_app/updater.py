@@ -4,9 +4,10 @@ Pure parsing (parse_release / expected_sha) stays testable without network;
 the IO half fetches the latest release, streams AnimeApp-Setup.exe to a
 temp dir, verifies it against the release's SHA256SUMS.txt, and hands off
 to a detached PowerShell helper that waits for this app to exit, runs the
-installer silently over the current install dir, and relaunches. The
-running server exits itself shortly after the endpoint responds so the
-installer can overwrite its files.
+installer silently over the current install dir, and relaunches the app,
+verifying it answers /api/health (retrying the launch) so an update never
+leaves the app down. The running server exits itself shortly after the
+endpoint responds so the installer can overwrite its files.
 
 shortcut: update checks are unauthenticated (repo must be public), with an
 optional ANIME_UPDATE_TOKEN env bearer for private-repo use; drop the token
@@ -188,20 +189,58 @@ def download_verified(work_dir):
 
 
 def helper_script(setup_exe, install_dir):
-    """PowerShell: wait for the app to release its files, install, relaunch."""
+    """PowerShell: wait for the app to release its files, install, relaunch.
+
+    The relaunch is verified, not assumed: Start-Process returning does
+    not mean the Tauri shell (and its sidecar server) came up, and a
+    silent Setup failure used to leave the user with no app at all. So
+    every step logs to update-helper.log next to Setup.exe, and the
+    launch retries until /api/health answers (3 attempts) -- even when
+    the installer itself failed, the old app is brought back.
+    """
+    log_file = str(Path(setup_exe).parent / "update-helper.log").replace(
+        "'", "''")
     setup_exe = str(setup_exe).replace("'", "''")
     install_dir = str(install_dir).replace("'", "''")
     return (
         "$ErrorActionPreference = 'SilentlyContinue'\n"
+        f"$log = '{log_file}'\n"
+        "function Log($m) { \"$(Get-Date -Format 'HH:mm:ss') $m\" | "
+        "Out-File -Append -Encoding utf8 $log }\n"
+        "Log 'helper start'\n"
         "Start-Sleep -Seconds 2\n"
-        "for ($i = 0; $i -lt 30; $i++) {\n"
+        "for ($i = 0; $i -lt 60; $i++) {\n"
         "  if (-not (Get-Process AnimeCreator -ErrorAction SilentlyContinue)) { break }\n"
         "  Start-Sleep -Seconds 1\n"
         "}\n"
         "taskkill /IM AnimeCreator.exe /T /F 2>$null | Out-Null\n"
+        # A surviving bundled python would lock install files and make
+        # Setup fail silently -- wait for the server port to drain too.
+        "$port = if ($env:ANIME_APP_PORT) { [int]$env:ANIME_APP_PORT } else { 8010 }\n"
+        "for ($i = 0; $i -lt 30; $i++) {\n"
+        "  $c = New-Object System.Net.Sockets.TcpClient\n"
+        "  try { $c.Connect('127.0.0.1', $port); $c.Close(); $drained = $false }\n"
+        "  catch { $drained = $true }\n"
+        "  $c.Dispose()\n"
+        "  if ($drained) { break }\n"
+        "  Start-Sleep -Seconds 1\n"
+        "}\n"
+        "Log 'app stopped; running installer'\n"
         f"& '{setup_exe}' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "
         f"/DIR='{install_dir}'\n"
-        f"Start-Process '{install_dir}\\AnimeCreator.exe'\n"
+        "Log \"installer exit: $LASTEXITCODE\"\n"
+        "$health = \"http://127.0.0.1:$port/api/health\"\n"
+        "for ($try = 1; $try -le 3; $try++) {\n"
+        f"  Start-Process '{install_dir}\\AnimeCreator.exe'\n"
+        "  Log \"launch attempt $try\"\n"
+        "  for ($i = 0; $i -lt 30; $i++) {\n"
+        "    Start-Sleep -Seconds 2\n"
+        "    try { Invoke-RestMethod -Uri $health -TimeoutSec 3 | Out-Null; "
+        "Log \"app healthy on attempt $try\"; return } catch {}\n"
+        "  }\n"
+        "  taskkill /IM AnimeCreator.exe /T /F 2>$null | Out-Null\n"
+        "}\n"
+        "Log 'WARN app did not answer health after 3 launches'\n"
     )
 
 
