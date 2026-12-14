@@ -196,6 +196,34 @@ class ComfyWaitTests(unittest.TestCase):
             self.assertIsNone(ep._comfy_wait("pid", 2, 0, "h3"))
 
 
+class ManualVideoPromptTests(unittest.TestCase):
+    def _scene(self, **kw):
+        s = {"scene_number": 1, "image_prompt": "a man before a burning mill",
+             "characters": [], "narration": "He watched it burn.",
+             "shot_size": "wide", "camera_move": "push-in", "mood": "tense"}
+        s.update(kw)
+        return s
+
+    def test_custom_video_prompt_used_verbatim(self):
+        s = self._scene(video_prompt="slow orbit around the mill, embers rising")
+        self.assertEqual(ep._h3_prompt_base(s),
+                         "slow orbit around the mill, embers rising")
+
+    def test_blank_video_prompt_uses_composed_prompt(self):
+        auto = ep._h3_prompt_base(self._scene())
+        blank = ep._h3_prompt_base(self._scene(video_prompt="  "))
+        self.assertEqual(auto, blank)
+        self.assertIn("a man before a burning mill", auto)
+
+    def test_video_prompt_invalidates_clip_cache_but_not_still(self):
+        a = self._scene()
+        b = self._scene(video_prompt="completely different prompt")
+        self.assertNotEqual(ep._h3_cache_fingerprint(a)["prompt"],
+                            ep._h3_cache_fingerprint(b)["prompt"])
+        self.assertEqual(ep._visual_fingerprint(a)["hash"],
+                         ep._visual_fingerprint(b)["hash"])
+
+
 class ScriptFileTests(unittest.TestCase):
     """A user-supplied script replaces the LLM script phase."""
 

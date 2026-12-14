@@ -210,7 +210,31 @@ class ProducerStateTests(unittest.TestCase):
         self.assertTrue(still.exists())
         with patch.object(ep, "produce_episode") as produce:
             ep.redo_scene(1, 2)
-        produce.assert_called_once_with(1, redo_scene_num=2)
+        produce.assert_called_once_with(1, redo_scene_num=2,
+                                        redo_clip_only=False)
+
+    def test_clip_only_invalidate_keeps_still_voice_and_takes(self):
+        images = self.root / "images"
+        (images / "ch001_s02_a.png").write_bytes(b"still")
+        (self.root / "voice" / "ch001_s02.wav").write_bytes(b"voice")
+        (images / "ch001_h302.mp4").write_bytes(b"clip")
+        (images / "ch001_h302.h3cache.json").write_text("{}", encoding="utf-8")
+        (images / "ch001_h302_t1.mp4").write_bytes(b"take")
+        scenes = [{"scene_number": 1}, {"scene_number": 2}]
+        ep._invalidate_scene_clip(1, 2, scenes, {})
+        self.assertTrue((images / "ch001_s02_a.png").exists())
+        self.assertTrue((self.root / "voice" / "ch001_s02.wav").exists())
+        self.assertTrue((images / "ch001_h302_t1.mp4").exists())
+        self.assertFalse((images / "ch001_h302.mp4").exists())
+        self.assertFalse((images / "ch001_h302.h3cache.json").exists())
+
+    def test_save_take_numbers_and_caps_at_five(self):
+        images = self.root / "images"
+        src = images / "scene_02.mp4"
+        src.write_bytes(b"clip")
+        for _ in range(7):
+            ep._save_take(src, 1, 2)
+        self.assertEqual(len(list(images.glob("ch001_h302_t*.mp4"))), 5)
 
     def test_redo_unpinned_scene_invalidates_only_that_scene(self):
         images = self.root / "images"

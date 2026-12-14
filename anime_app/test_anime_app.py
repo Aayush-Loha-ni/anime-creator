@@ -2130,7 +2130,8 @@ class ComparisonTests(AnimeAppCase):
                 "novel": "testnovel", "chapter": 1, "scene": 2})
             self.assertEqual(r.status_code, 200)
             self.assertEqual(calls["json"],
-                             {"chapter": 1, "scene": 2, "novel": "testnovel"})
+                             {"chapter": 1, "scene": 2, "novel": "testnovel",
+                              "clip_only": False})
             self.assertTrue(calls["url"].endswith("/api/redo"))
 
         def boom(url, json=None, timeout=None):

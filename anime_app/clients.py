@@ -264,7 +264,7 @@ def apply_quality(quality, cfg=None):
         return False
 
 
-def redo_scene(novel, chapter, scene, timeout=30):
+def redo_scene(novel, chapter, scene, timeout=30, clip_only=False):
     """Ask the dashboard (:8000) to redo one scene. Returns (status, body).
 
     Raises httpx.HTTPError when the dashboard is unreachable; a non-200
@@ -272,7 +272,7 @@ def redo_scene(novel, chapter, scene, timeout=30):
     """
     r = httpx.post(f"{DASHBOARD_URL}/api/redo",
                    json={"chapter": int(chapter), "scene": int(scene),
-                         "novel": novel},
+                         "novel": novel, "clip_only": bool(clip_only)},
                    timeout=httpx.Timeout(timeout, connect=5.0))
     try:
         body = r.json()

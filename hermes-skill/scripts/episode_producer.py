@@ -6340,6 +6340,14 @@ def _h3_prompt_base(scene):
     its subject as well as the motion. This is the single decisive fix for
     clips that ignored their still.
     """
+    _custom = str(scene.get("video_prompt") or "").strip()
+    if _custom:
+        # Manual control (Storyboard edit): the user's verbatim prompt
+        # replaces the composed one entirely. Consuming it HERE puts it
+        # in every clip-cache fingerprint; it is absent from
+        # _STILL_SCENE_KEYS, so stills stay valid; and the director pass
+        # never rewrites it (unlike the fields it clobbers each render).
+        return _custom
     anim_hint = scene.get("animation_hint", "")
     cam_move = scene.get("camera_move", "")
     move_txt = {"push-in": "slow push in toward subject",
@@ -6439,6 +6447,26 @@ def _relay_stamp(relay):
 def _h3_cache_sidecar_path(clip_path):
     p = Path(clip_path)
     return p.with_name(p.stem + ".h3cache.json")
+
+
+def _save_take(clip_path, chapter_num, scene_num):
+    """Manual control: keep each freshly generated scene clip as a
+    numbered take (``chNNN_h3NN_tK.mp4``) so the user can compare takes
+    and reinstate one from Storyboard. Capped at 5, oldest dropped.
+    Best-effort: a take is a convenience copy, never a render blocker."""
+    try:
+        d = Path(CONFIG["images_dir"])
+        stem = f"ch{chapter_num:03d}_h3{scene_num:02d}"
+        n = 1
+        while (d / f"{stem}_t{n}.mp4").exists():
+            n += 1
+        shutil.copy2(clip_path, d / f"{stem}_t{n}.mp4")
+        takes = sorted(d.glob(f"{stem}_t*.mp4"),
+                       key=lambda p: p.stat().st_mtime)
+        for old in takes[:-5]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 def _h3_cache_fingerprint(scene, still_path=None, quality=None, relay=False,
@@ -9872,6 +9900,19 @@ def _invalidate_scene(chapter_num, scene_num, scenes, pins):
     clean_chapter(chapter_num, pins=pins, scene_num=scene_num)
 
 
+def _invalidate_scene_clip(chapter_num, scene_num, scenes, pins):
+    """Clip-only invalidation for a manual 'new take' redo: drop the
+    cached clip + sidecar so the clips phase regenerates it, but keep
+    the approved still and voice. Saved takes are kept on purpose."""
+    if scene_num not in {s["scene_number"] for s in scenes}:
+        raise ValueError(f"Scene {scene_num} does not exist")
+    if scene_num in pins:
+        raise ValueError(f"Scene {scene_num} is pinned; unpin it before redo")
+    clip = Path(CONFIG["images_dir"]) / f"ch{chapter_num:03d}_h3{scene_num:02d}.mp4"
+    for p in (clip, _h3_cache_sidecar_path(clip)):
+        p.unlink(missing_ok=True)
+
+
 @contextmanager
 def _render_ownership():
     """Exclusive render ownership, in-process AND cross-process.
@@ -9948,7 +9989,7 @@ def _run_lock_held():
 def produce_episode(chapter_num, preserve=False, redo_scene_num=None, *,
                     prepare_services=False, reset_stop=False, requested_at=None,
                     hook_enabled=None, novel=None, overrides=None,
-                    script_file=None):
+                    script_file=None, redo_clip_only=False):
     """`overrides` apply verbatim for this render only (snapshot/restored);
     validation/clamping is the caller's job (server: validate_overrides).
     `script_file` replaces the LLM script phase with a user-supplied script
@@ -9960,12 +10001,14 @@ def produce_episode(chapter_num, preserve=False, redo_scene_num=None, *,
                                      requested_at=requested_at,
                                      hook_enabled=hook_enabled,
                                      overrides=overrides,
-                                     script_file=script_file)
+                                     script_file=script_file,
+                                     redo_clip_only=redo_clip_only)
 
 
 def _produce_episode_body(chapter_num, preserve=False, redo_scene_num=None, *,
                           prepare_services=False, reset_stop=False, requested_at=None,
-                          hook_enabled=None, overrides=None, script_file=None):
+                          hook_enabled=None, overrides=None, script_file=None,
+                          redo_clip_only=False):
     global _PROGRESS_OWNER
     requested_at = time.time() if requested_at is None else float(requested_at)
     if not math.isfinite(requested_at) or requested_at > time.time():
@@ -10595,9 +10638,15 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None,
     except Exception as e:
         log(f"  [WARN] script review skipped ({e})", 1)
     if redo_scene_num is not None:
-        _invalidate_scene(chapter_num, redo_scene_num, scenes,
-                          _chapter_pins(chapter_num))
-        log(f"Redo scene {redo_scene_num}: invalidated its cache", 1)
+        if redo_clip_only:
+            _invalidate_scene_clip(chapter_num, redo_scene_num, scenes,
+                                   _chapter_pins(chapter_num))
+            log(f"Redo scene {redo_scene_num} (clip only): "
+                f"still/voice kept, clip invalidated", 1)
+        else:
+            _invalidate_scene(chapter_num, redo_scene_num, scenes,
+                              _chapter_pins(chapter_num))
+            log(f"Redo scene {redo_scene_num}: invalidated its cache", 1)
     elif not preserve:
         # ponytail: a full purge made every retry re-run the whole render.
         # clean_chapter() deleted all cached stills BEFORE checking them, so a
@@ -10841,7 +10890,17 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None,
                     if f"s{scene_num:02d}b_" not in p.name and f"s{scene_num:02d}c_" not in p.name]
         if not existing:
             existing = list(images_dir.glob(f"ch{chapter_num:03d}_wc{scene_num:02d}_*.png"))
-        if existing and all(_still_cache_valid(p, scene) for p in existing):
+        _manuals = [p for p in existing if "_manual_" in p.name]
+        if _manuals:
+            # Manual control: a user-supplied still always wins and is
+            # never regenerated over. It carries no producer sidecar, so
+            # the all-valid check below would otherwise judge it invalid,
+            # regenerate over it every render, and never converge.
+            scene_images[si] = _newest(_manuals)
+            _still_cache_valid(scene_images[si], scene, adopt=True)
+            log(f"  Scene {scene_num}: manual still kept "
+                f"({scene_images[si].name})", 2)
+        elif existing and all(_still_cache_valid(p, scene) for p in existing):
             # ponytail: a single cached still needs no selector. Asking a VLM to
             # choose between one option cost ~3 min per scene on every resume —
             # 75 min to re-pick index 0 of 1 — and could not change the answer:
@@ -11499,6 +11558,7 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None,
                             relay=relay, plan_sig=_plan_sig)
                     except Exception:
                         pass
+                    _save_take(clip_path, chapter_num, scene_num)
                     scene_clips[i] = clip_path
                     video_count += 1
                     _remember(clip_path)
@@ -12127,10 +12187,12 @@ def _export_edl(chapter_num, scenes, output_path):
     log(f"  EDL + cost logged: {edl_path.name}")
 
 
-def redo_scene(chapter_num, scene_num, novel=None):
+def redo_scene(chapter_num, scene_num, novel=None, clip_only=False):
     if novel is None:
-        return produce_episode(chapter_num, redo_scene_num=scene_num)
-    return produce_episode(chapter_num, redo_scene_num=scene_num, novel=novel)
+        return produce_episode(chapter_num, redo_scene_num=scene_num,
+                               redo_clip_only=clip_only)
+    return produce_episode(chapter_num, redo_scene_num=scene_num, novel=novel,
+                           redo_clip_only=clip_only)
 
 # --- CLI -----------------------------------------------------------
 def main():

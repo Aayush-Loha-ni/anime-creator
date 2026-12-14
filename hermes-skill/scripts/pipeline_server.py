@@ -437,6 +437,7 @@ class RedoReq(BaseModel):
     chapter: int
     scene: int
     novel: str = DEFAULT_NOVEL_ID
+    clip_only: bool = False
 
 
 class ReviewReq(BaseModel):
@@ -1002,7 +1003,8 @@ async def api_redo(request: Request, req: RedoReq):
         try:
             if task.is_cancelled:
                 return
-            result = ep.redo_scene(req.chapter, req.scene, novel=nid)
+            result = ep.redo_scene(req.chapter, req.scene, novel=nid,
+                                   clip_only=bool(req.clip_only))
             if result is None:
                 if ep.should_stop():
                     return {"ok": False, "reason": "stopped by user"}
@@ -2308,7 +2310,8 @@ def _canonical_videos(novel, chapter):
 
 SCENE_EDITABLE = {"narration", "dialogue", "image_prompt", "shot_size",
                   "camera_move", "mood", "angle", "animation_hint",
-                  "animation_style", "camera_lens", "camera_focal", "camera_aperture"}
+                  "animation_style", "camera_lens", "camera_focal",
+                  "camera_aperture", "video_prompt"}
 
 
 class SceneUpdateReq(BaseModel):

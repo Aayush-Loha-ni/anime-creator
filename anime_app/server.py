@@ -8,6 +8,7 @@ reports health of llama/ComfyUI/TTS, serves results, and packs publish kits.
 Run:  python -m uvicorn server:app --host 127.0.0.1 --port 8010
       (from this folder)
 """
+import base64
 import fnmatch
 import glob
 import json
@@ -187,7 +188,7 @@ OVERRIDE_SCHEMA = _derive_override_schema()
 SCENE_EDITABLE = {"narration", "dialogue", "image_prompt", "shot_size",
                   "camera_move", "mood", "angle", "animation_hint",
                   "animation_style", "camera_lens", "camera_focal",
-                  "camera_aperture"}
+                  "camera_aperture", "video_prompt"}
 
 
 def validate_overrides(raw):
@@ -305,6 +306,15 @@ class RedoReq(BaseModel):
     novel: str
     chapter: int = Field(gt=0)
     scene: int = Field(gt=0)
+    clip_only: bool = False
+
+
+class StillUploadReq(BaseModel):
+    image_base64: str = Field(min_length=1, max_length=12_000_000)
+
+
+class TakeSelectReq(BaseModel):
+    take: str = Field(min_length=1, max_length=200)
 
 
 class PreviewReq(BaseModel):
@@ -1275,6 +1285,9 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
             else:
                 chars = []
             full_line = str(s.get("narration") or s.get("dialogue") or "")
+            takes = sorted(nm for nm in names
+                           if fnmatch.fnmatch(
+                               nm, f"ch{chapter:03d}_h3{num:02d}_t*.mp4"))
             out.append({
                 "scene": num,
                 "line": full_line[:240],
@@ -1285,6 +1298,9 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
                 "mood": str(s.get("mood") or ""),
                 "animation_style": str(s.get("animation_style") or ""),
                 "characters": chars,
+                "video_prompt": str(s.get("video_prompt") or ""),
+                "is_manual_still": bool(still_name and "_manual_" in still_name),
+                "takes": takes,
                 "has_still": bool(still_cands), "still": still_name,
                 "has_clip": has_clip,
                 "has_voice": (novel.voice_dir()
@@ -1304,6 +1320,20 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
         if idir not in target.parents or not target.is_file():
             raise HTTPException(404, "file not found")
         return FileResponse(target, filename=filename)
+
+    @app.get("/api/novels/{novel_id}/media/clips/{filename}")
+    def novel_clip(novel_id: str, filename: str):
+        """Scene clip/take previews for Storyboard manual control."""
+        novel = _get_novel_or_404(novel_id, root=root)
+        if Path(filename).name != filename or ".." in filename \
+                or "\x00" in filename \
+                or not filename.lower().endswith(".mp4"):
+            raise HTTPException(404, "invalid filename")
+        idir = novel.images_dir().resolve()
+        target = (idir / filename).resolve()
+        if idir not in target.parents or not target.is_file():
+            raise HTTPException(404, "file not found")
+        return FileResponse(target, filename=filename, media_type="video/mp4")
 
     @app.post("/api/tts/preview")
     def tts_preview(req: PreviewReq):
@@ -1562,7 +1592,8 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
                 409, "a render job is queued or running in this app -- "
                      "wait for it (or cancel it) before redoing a scene")
         try:
-            status, body = clients.redo_scene(req.novel, req.chapter, req.scene)
+            status, body = clients.redo_scene(req.novel, req.chapter, req.scene,
+                                              clip_only=req.clip_only)
         except Exception as e:
             raise HTTPException(502, "dashboard :8000 not responding "
                                      f"(scene redo runs through it): {e}")
@@ -2052,6 +2083,81 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
             safe = status if 400 <= status <= 599 else 502
             raise HTTPException(safe, f"dashboard scene update failed: {_redo_detail(body)}")
         return body
+
+    def _scene_or_422(novel, novel_id, chapter, scene):
+        """Shared script/range checks for the manual-control endpoints."""
+        if novel.chapter_file(chapter) is None:
+            raise HTTPException(404, f"chapter {chapter} not found in {novel_id}")
+        sf = novel.scenes_dir() / f"ch{chapter:03d}.json"
+        if not sf.is_file():
+            raise HTTPException(404, f"no script for chapter {chapter} yet (render it once)")
+        try:
+            script = json.loads(sf.read_text(encoding="utf-8"))
+        except Exception as e:
+            raise HTTPException(422, f"unparsable script for chapter {chapter}: {e}")
+        if isinstance(script, dict):
+            script = script.get("scenes", [])
+        nums = [s.get("scene_number") for s in script if isinstance(s, dict)]
+        if scene not in nums:
+            raise HTTPException(404, f"scene {scene} not found in chapter {chapter}")
+        if get_store().has_active():
+            raise HTTPException(409, "a render job is queued or running in this app -- "
+                                     "wait for it (or cancel it) before manual scene edits")
+
+    @app.post("/api/novels/{novel_id}/chapters/{chapter}/scenes/{scene}/still")
+    def upload_scene_still(novel_id: str, chapter: int, scene: int,
+                           req: StillUploadReq):
+        """Manual control: replace a scene still with a user-supplied
+        image. Stored as a *_manual_* PNG (the producer keeps manual
+        stills verbatim) and the cached clip + sidecar are dropped so
+        no stale clip can ship against the new still."""
+        novel = _get_novel_or_404(novel_id, root=root)
+        _scene_or_422(novel, novel_id, chapter, scene)
+        try:
+            raw = base64.b64decode(req.image_base64, validate=True)
+        except Exception:
+            raise HTTPException(422, "image_base64 is not valid base64")
+        if len(raw) > 8_000_000:
+            raise HTTPException(413, "image too large (max ~8 MB decoded)")
+        try:
+            import io
+
+            from PIL import Image
+            im = Image.open(io.BytesIO(raw))
+            im.load()
+            if im.mode not in ("RGB", "RGBA"):
+                im = im.convert("RGB")
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            png = buf.getvalue()
+        except Exception as e:
+            raise HTTPException(422, f"unreadable image: {e}")
+        name = f"ch{chapter:03d}_s{scene:02d}_manual_{uuid.uuid4().hex[:8]}.png"
+        (novel.images_dir() / name).write_bytes(png)
+        clip = novel.images_dir() / f"ch{chapter:03d}_h3{scene:02d}.mp4"
+        clip.unlink(missing_ok=True)
+        clip.with_name(clip.stem + ".h3cache.json").unlink(missing_ok=True)
+        return {"ok": True, "still": name}
+
+    @app.post("/api/novels/{novel_id}/chapters/{chapter}/scenes/{scene}/take")
+    def select_scene_take(novel_id: str, chapter: int, scene: int,
+                          req: TakeSelectReq):
+        """Manual control: promote a saved take to be the scene clip.
+        The cache sidecar is deliberately kept: it fingerprints the
+        prompt + still (unchanged by a take swap), so the next render
+        adopts this take as-is instead of regenerating."""
+        novel = _get_novel_or_404(novel_id, root=root)
+        _scene_or_422(novel, novel_id, chapter, scene)
+        take = req.take
+        if Path(take).name != take or not fnmatch.fnmatch(
+                take, f"ch{chapter:03d}_h3{scene:02d}_t*.mp4"):
+            raise HTTPException(422, f"not a take of scene {scene}: {take}")
+        src = novel.images_dir() / take
+        if not src.is_file():
+            raise HTTPException(404, f"take not found: {take}")
+        dst = novel.images_dir() / f"ch{chapter:03d}_h3{scene:02d}.mp4"
+        shutil.copy2(src, dst)
+        return {"ok": True, "take": take}
 
     @app.post("/api/publish")
     def publish_episode(req: PublishReq):

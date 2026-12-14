@@ -1330,18 +1330,23 @@ async function refreshStoryboard() {
       const knownStyle = ANIM_STYLES.find(x => x.k === s.animation_style);
       return `<div class="sbrow"><div class="num">s${esc(s.scene)}</div>${img}` +
         `<div class="body"><div class="line">${esc(s.line)}</div>` +
-        `<div class="dim">${esc(s.shot)} · ${esc(s.mood)}${s.grip ? " · grip " + esc(String(s.grip)) : ""}${s.characters && s.characters.length ? " · " + esc(s.characters.join(", ")) : ""}</div>` +
-        `<div style="margin-top:4px">${dots}<button class="small btn-solid" data-redo="${esc(s.scene)}">Redo scene</button> <button class="small btn-ghost" data-edit="${esc(s.scene)}">Edit</button></div>` +
+        `<div class="dim">${esc(s.shot)} · ${esc(s.mood)}${s.grip ? " · grip " + esc(String(s.grip)) : ""}${s.characters && s.characters.length ? " · " + esc(s.characters.join(", ")) : ""}${s.is_manual_still ? " · manual still" : ""}${s.video_prompt ? " · custom prompt" : ""}</div>` +
+        `<div style="margin-top:4px">${dots}<button class="small btn-solid" data-redo="${esc(s.scene)}">Redo scene</button> <button class="small btn-ghost" data-newtake="${esc(s.scene)}" title="Regenerate only this clip — keeps the approved still and voice">New take</button> <button class="small btn-ghost" data-edit="${esc(s.scene)}">Edit</button></div>` +
+        `${s.takes && s.takes.length ? `<div style="margin-top:6px"><span class="dim">Takes:</span> ${s.takes.map(t => `<span style="display:inline-block;margin-right:8px;vertical-align:top"><video controls preload="metadata" muted playsinline style="width:150px;border-radius:8px;display:block" src="/api/novels/${encodeURIComponent(novel)}/media/clips/${encodeURIComponent(t)}"></video><button class="small" data-take="${esc(t)}" data-take-scene="${esc(s.scene)}">Use take</button></span>`).join("")}</div>` : ""}` +
         `<div class="sbedit hidden" data-for="${esc(s.scene)}" style="margin-top:8px">` +
         `<textarea rows="3" class="sb-text" style="width:100%;background:var(--inset);border:1px solid var(--line2);border-radius:8px;color:var(--txt);padding:9px" aria-label="Scene line">${esc(s.full_text || s.line)}</textarea>` +
+        `<textarea rows="2" class="sb-vprompt" style="width:100%;margin-top:6px;background:var(--inset);border:1px solid var(--line2);border-radius:8px;color:var(--txt);padding:9px" aria-label="Custom video prompt" placeholder="Custom video prompt (blank = auto). Used verbatim for this scene's clip.">${esc(s.video_prompt || "")}</textarea>` +
+        `<div style="margin-top:6px" class="dim">Replace still: <input type="file" accept="image/*" class="sb-stillfile" data-still-for="${esc(s.scene)}"></div>` +
         `<div class="row" style="margin-top:6px"><input type="text" class="sb-shot" value="${esc(s.shot)}" aria-label="Shot size"><input type="text" class="sb-mood" value="${esc(s.mood)}" aria-label="Mood"><select class="sb-style" aria-label="Scene animation style" title="This scene's animation style"><option value="">Novel's look</option>${s.animation_style && !ANIM_STYLES.some(x => x.k === s.animation_style) ? `<option value="${esc(s.animation_style)}" selected>${esc(s.animation_style)} (custom)</option>` : ""}${ANIM_STYLES.map(({k, label}) => `<option value="${k}"${s.animation_style === k ? " selected" : ""}>${label}</option>`).join("")}</select><button class="small" data-save="${esc(s.scene)}">Save</button></div><img class="sb-style-img${knownStyle ? "" : " hidden"}" src="${knownStyle ? styleImgSrc(knownStyle.k) : ""}" alt="" style="width:120px;border-radius:8px;margin-top:6px"></div></div></div></div>`;
     }).join("");
-    grid.querySelectorAll("[data-redo]").forEach(btn => btn.onclick = async () => {
-      grid.querySelectorAll("[data-redo]").forEach(b => b.disabled = true);
-      note.textContent = `Redoing scene ${btn.dataset.redo} on the pipeline server…`;
+    const startRedo = async (sceneNum, clipOnly) => {
+      grid.querySelectorAll("[data-redo],[data-newtake]").forEach(b => b.disabled = true);
+      note.textContent = clipOnly
+        ? `Generating a new take for scene ${sceneNum} (still/voice kept)…`
+        : `Redoing scene ${sceneNum} on the pipeline server…`;
       try {
         const resp = await api("/api/scenes/redo", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ novel, chapter: parseInt(ch, 10), scene: parseInt(btn.dataset.redo, 10) }) });
+          body: JSON.stringify({ novel, chapter: parseInt(ch, 10), scene: parseInt(sceneNum, 10), clip_only: !!clipOnly }) });
         if (gen !== sbGen) return;  // storyboard moved on; leave its note alone
         const data = await resp.json().catch(() => ({}));
         // Only an explicit started:true is a start -- a 200 without it
@@ -1349,17 +1354,21 @@ async function refreshStoryboard() {
         const why = typeof data.reason === "string" ? data.reason
           : typeof data.detail === "string" ? data.detail : "no reason given";
         if (data.started === true) {
-          note.textContent = `Scene ${btn.dataset.redo} redo started — Refresh in a bit to see the new still.`;
+          note.textContent = clipOnly
+            ? `New take for scene ${sceneNum} started — Refresh in a bit to compare takes.`
+            : `Scene ${sceneNum} redo started — Refresh in a bit to see the new still.`;
         } else {
           note.textContent = `Pipeline server did not start the redo: ${why} — press Refresh to retry.`;
-          grid.querySelectorAll("[data-redo]").forEach(b => b.disabled = false);
+          grid.querySelectorAll("[data-redo],[data-newtake]").forEach(b => b.disabled = false);
         }
       } catch (e) {
         if (gen !== sbGen) return;
         note.textContent = "Redo failed: " + e.message;
-        grid.querySelectorAll("[data-redo]").forEach(b => b.disabled = false);
+        grid.querySelectorAll("[data-redo],[data-newtake]").forEach(b => b.disabled = false);
       }
-    });
+    };
+    grid.querySelectorAll("[data-redo]").forEach(btn => btn.onclick = () => startRedo(btn.dataset.redo, false));
+    grid.querySelectorAll("[data-newtake]").forEach(btn => btn.onclick = () => startRedo(btn.dataset.newtake, true));
     const fieldByScene = new Map(data.scenes.map(s => [String(s.scene), s.text_field || "narration"]));
     grid.querySelectorAll("[data-edit]").forEach(btn => btn.onclick = () => {
       const form = grid.querySelector(`.sbedit[data-for="${btn.dataset.edit}"]`);
@@ -1374,6 +1383,7 @@ async function refreshStoryboard() {
           form.querySelector(".sb-text").value,
         shot_size: form.querySelector(".sb-shot").value,
         mood: form.querySelector(".sb-mood").value,
+        video_prompt: form.querySelector(".sb-vprompt")?.value ?? "",
         animation_style: form.querySelector(".sb-style")?.value ?? "",
       };
       try {
@@ -1392,6 +1402,42 @@ async function refreshStoryboard() {
         note.textContent = "Edit failed: " + e.message;
         toast("Scene save failed: " + e.message, "err");
         btn.disabled = false;
+      }
+    });
+    grid.querySelectorAll("[data-take]").forEach(btn => btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await api(`/api/novels/${encodeURIComponent(novel)}/chapters/${ch}/scenes/${btn.dataset.takeScene}/take`,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ take: btn.dataset.take }) });
+        if (gen !== sbGen) return;
+        note.textContent = `Take applied to scene ${btn.dataset.takeScene} — re-render/continue to bake it into the episode.`;
+        toast("Take applied.", "ok");
+      } catch (e) {
+        if (gen !== sbGen) return;
+        note.textContent = "Take select failed: " + e.message;
+        btn.disabled = false;
+      }
+    });
+    grid.querySelectorAll(".sb-stillfile").forEach(inp => inp.onchange = async () => {
+      const f = inp.files && inp.files[0];
+      if (!f) return;
+      const sceneNum = inp.dataset.stillFor;
+      try {
+        const dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f);
+        });
+        const b64 = String(dataUrl).split(",")[1] || "";
+        await api(`/api/novels/${encodeURIComponent(novel)}/chapters/${ch}/scenes/${sceneNum}/still`,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image_base64: b64 }) });
+        if (gen !== sbGen) return;
+        note.textContent = `Still replaced for scene ${sceneNum} — use New take (or Redo) to regenerate its clip.`;
+        toast("Still replaced.", "ok");
+        await refreshStoryboard();
+      } catch (e) {
+        if (gen !== sbGen) return;
+        note.textContent = "Still upload failed: " + e.message;
+        toast("Still upload failed: " + e.message, "err");
       }
     });
   } catch (e) {

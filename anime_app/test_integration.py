@@ -165,6 +165,59 @@ class Wave2Tests(AnimeAppCase):
                 "fields": {"mood": "calm"}})
             self.assertEqual(r.status_code, 404)
 
+    def test_manual_still_upload_and_take_select(self):
+        (self.novel / "scenes" / "ch001.json").write_text(json.dumps([
+            {"scene_number": 1, "narration": "line",
+             "video_prompt": "orbit shot"}]), encoding="utf-8")
+        images = self.novel / "images"
+        images.mkdir(exist_ok=True)
+        (images / "ch001_h301.mp4").write_bytes(b"oldclip")
+        (images / "ch001_h301.h3cache.json").write_text("{}", encoding="utf-8")
+        (images / "ch001_h301_t1.mp4").write_bytes(b"takeone")
+        import base64
+        import io
+
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (4, 4), (200, 30, 30)).save(buf, format="PNG")
+        png_b64 = base64.b64encode(buf.getvalue()).decode()
+        with self.make_client() as client:
+            # Active render blocks manual edits.
+            with mock.patch.object(server_mod.jobs.JobStore, "has_active",
+                                   lambda self: True):
+                r = client.post(
+                    "/api/novels/testnovel/chapters/1/scenes/1/still",
+                    json={"image_base64": png_b64})
+                self.assertEqual(r.status_code, 409)
+            r = client.post("/api/novels/testnovel/chapters/1/scenes/1/still",
+                            json={"image_base64": png_b64})
+            self.assertEqual(r.status_code, 200, r.text)
+            still = r.json()["still"]
+            self.assertRegex(still, r"^ch001_s01_manual_[0-9a-f]{8}\.png$")
+            self.assertTrue((images / still).is_file())
+            # Stale clip + sidecar dropped so nothing outdated can ship.
+            self.assertFalse((images / "ch001_h301.mp4").exists())
+            self.assertFalse((images / "ch001_h301.h3cache.json").exists())
+            # Bad payloads.
+            r = client.post("/api/novels/testnovel/chapters/1/scenes/1/still",
+                            json={"image_base64": "not-base64!!"})
+            self.assertEqual(r.status_code, 422)
+            # Take select: wrong scene's take rejected, own take promoted.
+            r = client.post("/api/novels/testnovel/chapters/1/scenes/1/take",
+                            json={"take": "ch001_h302_t1.mp4"})
+            self.assertEqual(r.status_code, 422)
+            r = client.post("/api/novels/testnovel/chapters/1/scenes/1/take",
+                            json={"take": "ch001_h301_t1.mp4"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual((images / "ch001_h301.mp4").read_bytes(), b"takeone")
+            # Storyboard status carries the manual-control fields.
+            r = client.get("/api/novels/testnovel/chapters/1/scenes")
+            self.assertEqual(r.status_code, 200, r.text)
+            sc = r.json()["scenes"][0]
+            self.assertEqual(sc["video_prompt"], "orbit shot")
+            self.assertEqual(sc["takes"], ["ch001_h301_t1.mp4"])
+            self.assertTrue(sc["is_manual_still"])
+
     # -- publish gates ----------------------------------------------------------
     def test_publish_gates(self):
         (self.novel / "videos" / "ch001_youtube.mp4").write_bytes(b"fake")
