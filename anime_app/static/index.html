@@ -1010,7 +1010,9 @@ if ($("theme-toggle")) $("theme-toggle").addEventListener("click", () => {
     if (n) afterN = n;
     if (typeof done === "number") doneCount = done;
     chks.forEach(c => { c.checked = on; });
-    inps.forEach(i => { i.value = String(afterN); i.disabled = !on; });
+    // Never disable the count box: the user must be able to set N first and
+    // then enable (disabling it while off made it look uneditable at "1").
+    inps.forEach(i => { i.value = String(afterN); });
     notes.forEach(note => {
       const showProg = on && !pending && doneCount > 0;
       note.hidden = !(pending || showProg);
