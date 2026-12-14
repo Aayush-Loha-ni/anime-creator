@@ -35,17 +35,24 @@ def state():
 
 def configure(enabled, after):
     """Set the toggle + threshold. Any reconfigure cancels a pending
-    shutdown and resets the count, so N always means N completed
-    renders from now. Never raises."""
+    shutdown. Reconfiguring while already enabled PRESERVES the
+    completed count, so N can be raised/lowered mid-chain (e.g. 3 -> 5
+    while ch17 renders renders five chapters from ch17, then shuts
+    down); a fresh enable from disabled, or disabling, resets the count
+    to 0. Never raises."""
     global _enabled, _after, _completed, _generation
     cmd = None
     with _lock:
         _generation += 1
+        was_enabled = _enabled
         if _pending:
-            cmd = _cancel_locked()
+            cmd = _cancel_locked(reset_count=False)
         _enabled = bool(enabled)
-        _after = max(1, int(after))
-        _completed = 0
+        _after = max(1, min(99, int(after)))
+        if _enabled and not was_enabled:
+            _completed = 0  # fresh enable: countdown starts now
+        elif not _enabled:
+            _completed = 0
     if cmd:
         _run_cmd(cmd)
 
@@ -99,15 +106,17 @@ def cancel_pending():
     return True
 
 
-def _cancel_locked():
+def _cancel_locked(reset_count=True):
     """Clear pending state; return the abort command (run outside the
-    lock by the caller) or None. Caller holds _lock."""
+    lock by the caller) or None. Caller holds _lock. reset_count=False
+    keeps the completed count (configure() mid-chain adjustments)."""
     global _pending, _completed, _timer
     if _timer is not None:
         _timer.cancel()
         _timer = None
     _pending = False
-    _completed = 0
+    if reset_count:
+        _completed = 0
     if sys.platform == "win32":
         return ["shutdown", "/a"]
     return None

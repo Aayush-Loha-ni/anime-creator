@@ -380,7 +380,7 @@ class JobLifecycleTests(AnimeAppCase):
         finally:
             keepawake.set_enabled(True)  # global state: never pollute others
 
-    def test_autoshutdown_disabled_noops_and_reconfigure_resets(self):
+    def test_autoshutdown_disabled_noops_and_reconfigure_preserves(self):
         cmds = []
         with mock.patch.object(autoshutdown, "_run_cmd", cmds.append):
             autoshutdown.configure(False, 1)
@@ -388,11 +388,36 @@ class JobLifecycleTests(AnimeAppCase):
             self.assertEqual(cmds, [])
             autoshutdown.configure(True, 3)
             self.assertFalse(autoshutdown.record_completed())
-            autoshutdown.configure(True, 5)  # reconfigure resets the count
+            # Reconfiguring while enabled preserves the count, so N can be
+            # raised/lowered mid-chain (fresh enable above already reset).
+            autoshutdown.configure(True, 5)
             st = autoshutdown.state()
             self.assertEqual((st["enabled"], st["after"], st["completed"]),
-                             (True, 5, 0))
+                             (True, 5, 1))
+            # Disabling resets; re-enabling starts a fresh countdown.
+            autoshutdown.configure(False, 1)
+            self.assertEqual(autoshutdown.state()["completed"], 0)
+            autoshutdown.configure(True, 2)
+            self.assertEqual(autoshutdown.state()["completed"], 0)
         autoshutdown.configure(False, 1)  # global state: never pollute others
+
+    def test_autoshutdown_raise_aborts_pending_and_keeps_count(self):
+        cmds = []
+        with mock.patch.object(autoshutdown, "_run_cmd", cmds.append), \
+                mock.patch.object(autoshutdown, "_DELAY_S", 3600):
+            autoshutdown.configure(True, 1)
+            self.assertTrue(autoshutdown.record_completed())  # fires
+            self.assertTrue(autoshutdown.state()["pending"])
+            # Raising N inside the grace window aborts the shutdown and
+            # keeps the count: two more renders owed, not a fresh three.
+            autoshutdown.configure(True, 3)
+            st = autoshutdown.state()
+            self.assertFalse(st["pending"])
+            self.assertEqual((st["after"], st["completed"]), (3, 1))
+            self.assertFalse(autoshutdown.record_completed())  # 2 of 3
+            self.assertTrue(autoshutdown.record_completed())   # 3 of 3 fires
+            autoshutdown.configure(False, 1)
+        self.assertFalse(autoshutdown.state()["pending"])
 
     def test_autoshutdown_triggers_at_threshold_and_cancels(self):
         cmds = []
@@ -604,11 +629,12 @@ class JobLifecycleTests(AnimeAppCase):
             autoshutdown.configure(True, 1)
             self.assertTrue(autoshutdown.record_completed())
             self.assertTrue(autoshutdown.state()["pending"])
-            # Raising the count while pending must cancel the schedule.
+            # Raising the count while pending must cancel the schedule
+            # (and preserve the completed count: mid-chain adjustment).
             autoshutdown.configure(True, 5)
             st = autoshutdown.state()
             self.assertFalse(st["pending"])
-            self.assertEqual((st["after"], st["completed"]), (5, 0))
+            self.assertEqual((st["after"], st["completed"]), (5, 1))
             autoshutdown.configure(False, 1)
 
     def test_autoshutdown_settings_endpoint_and_job_completion(self):
