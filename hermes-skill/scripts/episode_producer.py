@@ -9922,21 +9922,25 @@ def _run_lock_held():
 
 def produce_episode(chapter_num, preserve=False, redo_scene_num=None, *,
                     prepare_services=False, reset_stop=False, requested_at=None,
-                    hook_enabled=None, novel=None, overrides=None):
+                    hook_enabled=None, novel=None, overrides=None,
+                    script_file=None):
     """`overrides` apply verbatim for this render only (snapshot/restored);
-    validation/clamping is the caller's job (server: validate_overrides)."""
+    validation/clamping is the caller's job (server: validate_overrides).
+    `script_file` replaces the LLM script phase with a user-supplied script
+    (JSON scene list or plain-text narration)."""
     with _novel_context(novel):
         return _produce_episode_body(chapter_num, preserve, redo_scene_num,
                                      prepare_services=prepare_services,
                                      reset_stop=reset_stop,
                                      requested_at=requested_at,
                                      hook_enabled=hook_enabled,
-                                     overrides=overrides)
+                                     overrides=overrides,
+                                     script_file=script_file)
 
 
 def _produce_episode_body(chapter_num, preserve=False, redo_scene_num=None, *,
                           prepare_services=False, reset_stop=False, requested_at=None,
-                          hook_enabled=None, overrides=None):
+                          hook_enabled=None, overrides=None, script_file=None):
     global _PROGRESS_OWNER
     requested_at = time.time() if requested_at is None else float(requested_at)
     if not math.isfinite(requested_at) or requested_at > time.time():
@@ -9972,7 +9976,9 @@ def _produce_episode_body(chapter_num, preserve=False, redo_scene_num=None, *,
             require_phase("ops", [("services up", ensure_services(auto_start=prepare_services)[0])])
             if should_stop():
                 return None
-            result = _produce_inner(chapter_num, preserve=preserve, redo_scene_num=redo_scene_num)
+            result = _produce_inner(chapter_num, preserve=preserve,
+                                    redo_scene_num=redo_scene_num,
+                                    script_file=script_file)
             if result is None:
                 set_progress("stopped" if should_stop() else "error", detail="Render ended without output")
             return result
@@ -10130,6 +10136,62 @@ def chapter_files(base=None):
     for pattern in ("*.txt", "*.md"):
         out.extend(base.glob(pattern))
     return sorted(out, key=lambda p: p.name)
+
+
+def load_script_file(path, chapter_num=1):
+    """User-supplied script -> scenes list.
+
+    Accepts the pipeline's scenes JSON (a list of scene objects, or
+    {"scenes": [...]}) or plain text: paragraphs separated by blank lines
+    or by a ---/*** line each become one narration scene. Provided scene
+    fields are kept verbatim; only the essentials are defaulted, so a
+    hand-written JSON script can set image_prompt/shot_size/camera_move/
+    characters per scene exactly like a generated one. Never writes the
+    chapter's scenes cache -- the script belongs to this render only.
+    """
+    p = Path(path)
+    text = p.read_text(encoding="utf-8")
+    data = None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        data = data.get("scenes")
+    if isinstance(data, list):
+        raw = data
+    else:
+        paras, cur = [], []
+        for line in text.splitlines():
+            if not line.strip() or re.fullmatch(r"\s*(-{3,}|\*{3,}|#{3,})\s*", line):
+                if cur:
+                    paras.append(" ".join(x.strip() for x in cur).strip())
+                    cur = []
+            else:
+                cur.append(line)
+        if cur:
+            paras.append(" ".join(x.strip() for x in cur).strip())
+        raw = [{"narration": s} for s in paras if s]
+    scenes, dropped = [], 0
+    for i, item in enumerate(raw):
+        if isinstance(item, str):
+            item = {"narration": item}
+        if not isinstance(item, dict):
+            dropped += 1
+            continue
+        s = dict(item)
+        s["scene_number"] = i + 1
+        if not str(s.get("narration") or s.get("dialogue") or "").strip():
+            dropped += 1
+            continue
+        if not isinstance(s.get("characters"), list):
+            s["characters"] = []
+        scenes.append(s)
+    if dropped:
+        log(f"  [WARN] custom script: dropped {dropped} empty/invalid scene(s)", 1)
+    if not scenes:
+        raise ValueError(f"custom script {p.name} has no usable scenes")
+    return scenes
 
 
 def find_chapter_file(chapter_num, chapters_dir=None):
@@ -10318,7 +10380,8 @@ def _finish_episode(output, ver, scenes, scene_clips, dialogue_audios,
     return output
 
 
-def _produce_inner(chapter_num, preserve=False, redo_scene_num=None):
+def _produce_inner(chapter_num, preserve=False, redo_scene_num=None,
+                   script_file=None):
     try:
         LIVE_PROGRESS.unlink()
     except Exception:
@@ -10331,10 +10394,11 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None):
 
     chapters_dir = Path(CONFIG["chapters_dir"])
     chapter_path = find_chapter_file(chapter_num, chapters_dir)
-    if chapter_path is None:
+    if chapter_path is None and not script_file:
         log(f"Chapter {chapter_num} not found in {chapters_dir}")
         return None
-    log(f"Source: {chapter_path.name}")
+    log(f"Source: {chapter_path.name if chapter_path else Path(script_file).name}"
+        + (" (custom script)" if script_file else ""))
 
     # Phase 0: Preflight (failure catalog) + purge stale artifacts
     note_phase("0")
@@ -10347,15 +10411,29 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None):
 
     # Phase 1: Script Generation (LLM server owns VRAM here)
     note_phase("1")
-    set_progress("script", 0, 1, "Breaking chapter into scenes")
-    log("\nPhase 1: Generating script...")
-    if not ensure_llm():
+    set_progress("script", 0, 1,
+                 "Loading custom script" if script_file else
+                 "Breaking chapter into scenes")
+    log("\nPhase 1: " + ("Loading custom script..." if script_file
+                        else "Generating script..."))
+    if script_file and not ensure_llm():
+        # Custom scripts need no LLM; everything downstream that uses it
+        # degrades with warnings, exactly as it does when it is down.
+        log("  [WARN] LLM server down - rendering the custom script without "
+            "narrative checks", 1)
+    elif not script_file and not ensure_llm():
         log("LLM server required for new scripts. Aborting.")
         return None
     dp = None  # director's package (Phase 1.5)
     scenes_file = Path(CONFIG["scenes_dir"]) / f"ch{chapter_num:03d}.json"
     scenes = None
-    if scenes_file.exists():
+    if script_file:
+        # The user's script is authoritative: no chapter-script cache is
+        # read (a stale chNNN.json must not win) and none is written, so a
+        # later normal render of this chapter still generates its own.
+        scenes = load_script_file(script_file, chapter_num)
+        log(f"  Custom script: {len(scenes)} scene(s)", 1)
+    elif scenes_file.exists():
         try:
             _ctxt = Path(chapter_path).read_text(encoding="utf-8")
         except OSError:
@@ -10389,7 +10467,9 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None):
         log(f"  Generated {len(scenes)} scenes", 1)
 
     # Phase 1.5: Director's package (creative bridge between novel and scenes)
-    if _PIPELINE_UPGRADE:
+    # A custom script is authoritative: the director must not re-time,
+    # re-frame or re-cast scenes the user wrote.
+    if _PIPELINE_UPGRADE and not script_file:
         note_phase("1.5")
         log("\nPhase 1.5: Director's package...")
         dp = load_director_package(Path(CONFIG["scenes_dir"]), chapter_num)
@@ -10451,7 +10531,8 @@ def _produce_inner(chapter_num, preserve=False, redo_scene_num=None):
         log(f"  Focal character applied to {_n_focal} scene(s) from the "
             "director's plan", 1)
     write_canon_snapshot(chapter_num, scenes)
-    llm_narrative_check(scenes)
+    if not script_file:
+        llm_narrative_check(scenes)
     if should_stop():
         log("Stopped by user.")
         return None
@@ -12037,6 +12118,9 @@ def main():
                         help="Regenerate one scene and reassemble")
     parser.add_argument("--board", type=int, help="Storyboard contact sheet for chapter")
     parser.add_argument("--novel", help="Novel id to render (default: sinners_world)")
+    parser.add_argument("--script-file", metavar="PATH",
+                        help="Render from this script instead of generating one "
+                             "from the chapter (JSON scene list or plain text)")
     parser.add_argument("--new-novel", metavar="TITLE",
                         help="Create a new novel folder and exit")
     parser.add_argument("--check", action="store_true", help="Check services only")
@@ -12086,10 +12170,10 @@ def main():
         start, end = args.chapter_pos, args.end_pos
 
     if chapter and not (start and end):
-        _guarded_produce(chapter, args.novel)
+        _guarded_produce(chapter, args.novel, args.script_file)
     elif start and end:
         for ch in range(start, end + 1):
-            _guarded_produce(ch, args.novel)
+            _guarded_produce(ch, args.novel, args.script_file)
     else:
         chapters_dir = Path(CONFIG["chapters_dir"])
         chapter_files_ = chapter_files(chapters_dir)
@@ -12100,12 +12184,13 @@ def main():
                 _guarded_produce(num, args.novel)
 
 
-def _guarded_produce(chapter_num, novel=None):
+def _guarded_produce(chapter_num, novel=None, script_file=None):
     """produce_episode with crash-log capture for ALL launch paths (CLI,
     detached, dashboard already has its own). Supervisor's crash-tail
     check picks these up automatically."""
     try:
-        return produce_episode(chapter_num, novel=novel)
+        return produce_episode(chapter_num, novel=novel,
+                               script_file=script_file)
     except Exception:
         import traceback
         log(f"  [CRASH] chapter {chapter_num}, see render_crash.log")

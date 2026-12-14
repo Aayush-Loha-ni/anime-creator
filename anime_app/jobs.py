@@ -298,16 +298,19 @@ def _call_with_platform(fn, novel, chapter, platform):
 
 
 def snippet_command(novel, chapter, platform="youtube", preserve=False,
-                    overrides=None, quality=None):
+                    overrides=None, quality=None, script_file=None):
     """Tracked subprocess calling produce_episode() directly -- used when a
     job carries overrides (the CLI has no override flag; produce_episode's
     own overrides snapshot/restore is the dashboard /api/start path) and
     for continue (preserve=True). Platform rides CONFIG like the CLI.
     quality (fast/final only) rides CONFIG too -- the fallback when the
-    dashboard quality applier is unreachable (pipeline server down)."""
+    dashboard quality applier is unreachable (pipeline server down).
+    script_file (absolute path) renders a user-supplied script."""
     kw = [f"novel={str(novel)!r}"]
     if preserve:
         kw.append("preserve=True")
+    if script_file:
+        kw.append(f"script_file={str(script_file)!r}")
     if overrides:
         kw.append(f"overrides={overrides!r}")
     q = f"ep.CONFIG['quality'] = {quality!r}; " if quality in ("fast", "final") else ""
@@ -454,6 +457,9 @@ class JobStore:
                 if "overrides" not in cols:
                     c.execute("ALTER TABLE jobs ADD COLUMN "
                               "overrides TEXT")
+                if "script_file" not in cols:
+                    c.execute("ALTER TABLE jobs ADD COLUMN "
+                              "script_file TEXT")
         try:
             create()
         except sqlite3.DatabaseError as e:
@@ -526,7 +532,8 @@ class JobStore:
     # -- CRUD -------------------------------------------------------------
     @staticmethod
     def _job_row(novel, chapter, quality, quality_applied=False,
-                 platform="youtube", kind="render", overrides=None):
+                 platform="youtube", kind="render", overrides=None,
+                 script_file=None):
         now = time.time()
         if isinstance(overrides, (dict, list)):
             overrides = json.dumps(overrides)
@@ -534,15 +541,16 @@ class JobStore:
                 1 if quality_applied else 0, "queued", None, None, None,
                 None, None, None, "", now, now, None, None,
                 _platform_file_suffix(platform), str(kind or "render"),
-                overrides)
+                overrides, script_file or None)
 
     # Explicit column lists, never positional VALUES: migration appends
     # platform/kind to old tables, and a positional INSERT would silently
     # break (or misalign) if the column order ever differs.
     _COLS = ("id, novel, chapter, quality, quality_applied, status, stage,"
              " detail, progress, eta, error, output, log_tail, created_at,"
-             " updated_at, started_at, finished_at, platform, kind, overrides")
-    _MARKS = ", ".join("?" * 20)
+             " updated_at, started_at, finished_at, platform, kind, overrides,"
+             " script_file")
+    _MARKS = ", ".join("?" * 21)
     _INSERT = f"INSERT INTO jobs ({_COLS}) VALUES ({_MARKS})"
     _INSERT_IF_ABSENT = (
         f"INSERT INTO jobs ({_COLS}) SELECT {_MARKS} "
@@ -559,9 +567,10 @@ class JobStore:
             pass
 
     def create(self, novel, chapter, quality="fast", quality_applied=False,
-               platform="youtube", kind="render", overrides=None):
+               platform="youtube", kind="render", overrides=None,
+               script_file=None):
         row = self._job_row(novel, chapter, quality, quality_applied,
-                            platform, kind, overrides)
+                            platform, kind, overrides, script_file)
         with self._lock, self._conn() as c:
             c.execute(self._INSERT, row)
         self._cancel_autoshutdown()
@@ -581,9 +590,11 @@ class JobStore:
                 platform = item[3] if len(item) > 3 else "youtube"
                 kind = item[4] if len(item) > 4 else "render"
                 overrides = item[5] if len(item) > 5 else None
+                script_file = item[6] if len(item) > 6 else None
                 row = self._job_row(novel, chapter, quality,
                                     platform=platform, kind=kind,
-                                    overrides=overrides)
+                                    overrides=overrides,
+                                    script_file=script_file)
                 rows.append(row)
                 cur = c.execute(self._INSERT_IF_ABSENT,
                                 (*row, novel, int(chapter), row[17], row[18]))
@@ -605,6 +616,21 @@ class JobStore:
         if _inserted:
             self._cancel_autoshutdown()
         return [self.get(j) for j in jobs], deduped
+
+    def recent_render_seconds(self, novel, platform="youtube", limit=5):
+        """(chapter, duration_s) of the last completed renders, newest
+        first -- the sample the pre-render estimate is built from."""
+        with self._lock, self._conn() as c:
+            rows = c.execute(
+                "SELECT chapter, started_at, finished_at FROM jobs "
+                "WHERE novel=? AND platform=? AND status='completed' "
+                "AND kind='render' AND started_at IS NOT NULL "
+                "AND finished_at IS NOT NULL "
+                "ORDER BY finished_at DESC LIMIT ?",
+                (novel, platform, int(limit))).fetchall()
+        return [(int(r["chapter"]),
+                 float(r["finished_at"]) - float(r["started_at"]))
+                for r in rows if r["finished_at"] > r["started_at"]]
 
     def has_active_for_novel(self, novel):
         with self._lock, self._conn() as c:
@@ -1006,16 +1032,20 @@ class JobStore:
                 overrides = json.loads(job["overrides"])
             except Exception:
                 overrides = None
+        script_file = job.get("script_file") or None
+        _sf_kw = {"script_file": script_file} if script_file else {}
         if overrides:
             cmd = self.snippet_command_fn(
                 job["novel"], job["chapter"], platform,
-                job.get("kind") == "continue", overrides)
+                job.get("kind") == "continue", overrides, **_sf_kw)
         elif job.get("kind") == "continue":
             cmd = _call_with_platform(self.continue_command_fn,
                                       job["novel"], job["chapter"], platform)
         else:
             cmd = _call_with_platform(self.command_fn,
                                       job["novel"], job["chapter"], platform)
+            if script_file:
+                cmd = list(cmd) + ["--script-file", str(script_file)]
         tail = deque(maxlen=120)
         try:
             self.stop_file.unlink()  # stale stop request must not kill this run
@@ -1060,7 +1090,7 @@ class JobStore:
                     cmd = self.snippet_command_fn(
                         job["novel"], job["chapter"], platform,
                         job.get("kind") == "continue", overrides,
-                        quality=cur["quality"])
+                        quality=cur["quality"], **_sf_kw)
                     applied = True
                 except Exception:
                     pass

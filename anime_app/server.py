@@ -45,8 +45,8 @@ import setup as setup_mod
 import updater as updater_mod
 import voice as voice_mod
 import jobs
-from jobs import (SCRIPTS, JobStore, chapter_numbers, find_output,
-                  novels_module)
+from jobs import (SCRIPTS, JobStore, _platform_file_suffix, chapter_numbers,
+                  find_output, novels_module)
 from supervisor import Supervisor
 
 logger = logging.getLogger(__name__)
@@ -157,6 +157,7 @@ class CreateJobReq(BaseModel):
     quality: str | None = None  # "fast" | "final"; applied via dashboard
     platform: str = "youtube"  # youtube|landscape|tiktok|vertical|reels|shorts
     overrides: dict | None = None  # per-render settings, dashboard schema rules
+    script_file: str | None = None  # novel-relative path from /api/novels/{id}/script
 
 
 # Per-render override schema DERIVED from pipeline_server.SETTINGS_SCHEMA
@@ -397,7 +398,7 @@ def _get_novel_or_404(novel_id, root=None):
 
 # -- Projects tab: each novel IS a project folder under novels/ ----------
 _KNOWN_NOVEL_SUBDIRS = ("chapters", "scenes", "images", "videos", "voice",
-                        "music", "sfx", "characters", "dataset")
+                        "music", "sfx", "characters", "dataset", "scripts")
 _SKIP_DIR_NAMES = {"__pycache__", ".git"}
 
 
@@ -502,6 +503,32 @@ def _project_resolve(novel, root, rel):
     if not any(target == a or a in target.parents for a in allowed):
         raise HTTPException(400, "path escapes the novel folder")
     return target, nroot
+
+
+def _count_script_scenes(text):
+    """Scene count of a custom script, for the time estimate only.
+
+    Mirrors the producer's accepted shapes (scenes JSON list / dict, or
+    paragraphs separated by blank lines or --- lines); approximate is fine
+    here -- the producer is authoritative when the render actually loads it.
+    """
+    try:
+        data = json.loads(text)
+        if isinstance(data, dict):
+            data = data.get("scenes")
+        if isinstance(data, list):
+            return len(data)
+    except ValueError:
+        pass
+    n, cur = 0, False
+    for line in text.splitlines():
+        if not line.strip() or re.fullmatch(r"\s*(-{3,}|\*{3,}|#{3,})\s*", line):
+            if cur:
+                n += 1
+                cur = False
+        else:
+            cur = True
+    return n + (1 if cur else 0)
 
 
 def _dir_stats(path):
@@ -1310,7 +1337,17 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
                 raise HTTPException(
                     422, f"batch of {wanted} chapters is too large (max 200)")
         novel = _get_novel_or_404(req.novel, root=root)
-        if novel.chapter_file(req.chapter) is None:
+        script_path = None
+        if req.script_file:
+            # A custom script stands in for the chapter text, so a chapter
+            # file is not required -- but the script must stay inside the
+            # novel folder (junction escapes refused) and be a file.
+            target, _nroot = _project_resolve(novel, root, req.script_file)
+            if not target.is_file():
+                raise HTTPException(
+                    404, f"script file not found in {req.novel}: {req.script_file!r}")
+            script_path = str(target)
+        if req.script_file is None and novel.chapter_file(req.chapter) is None:
             raise HTTPException(404, f"chapter {req.chapter} not found in {req.novel}")
         # Batch range (AutoClip sequential / MPT batch): one queued job per
         # existing chapter in [chapter, end_chapter].
@@ -1336,7 +1373,8 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
         # existing job instead of queueing a second identical render.
         jobs, deduped = get_store().create_many(
             [(req.novel, c, quality, platform, kind,
-              json.dumps(overrides) if overrides else None) for c in targets])
+              json.dumps(overrides) if overrides else None,
+              script_path) for c in targets])
         for j in jobs:  # rows carry overrides as JSON text; API returns objects
             if j.get("overrides"):
                 try:
@@ -1853,6 +1891,65 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
             raise HTTPException(
                 409, "could not allocate a chapter filename (concurrent imports?)")
         return {"chapter": number, "filename": filename, "novel": novel.id}
+
+    @app.post("/api/novels/{novel_id}/script", status_code=201)
+    def import_script(novel_id: str, req: ImportChapterReq):
+        """Save a custom script under the novel's scripts/ folder.
+
+        Renders reference it via CreateJobReq.script_file; the producer
+        then renders it instead of generating a script from the chapter."""
+        novel = _get_novel_or_404(novel_id, root=root)
+        text = req.text or ""
+        if not text.strip():
+            raise HTTPException(
+                400, "the script is empty -- paste or upload some text first")
+        if len(text) > 2_000_000:
+            raise HTTPException(400, "script too large (max 2 million characters)")
+        scripts_dir = Path(novel.root) / "scripts"
+        scripts_dir.mkdir(parents=True, exist_ok=True)
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_",
+                      Path(req.filename or "script").stem)[:60] or "script"
+        ext = "json" if text.lstrip()[:1] in ("[", "{") else "txt"
+        name = f"{stem}_{int(time.time())}.{ext}"
+        (scripts_dir / name).write_text(text, encoding="utf-8")
+        return {"script_file": f"scripts/{name}", "chars": len(text),
+                "scenes": _count_script_scenes(text)}
+
+    @app.get("/api/estimate")
+    def render_estimate(novel: str, platform: str = "youtube",
+                        scenes: int = 0):
+        """Rough render duration from this app's own job history.
+
+        Median of the last completed renders of this novel (+platform),
+        scaled by scene count when one is known (custom script). Purely
+        advisory: the render card shows it so the owner can decide."""
+        nov = _get_novel_or_404(novel, root=root)
+        hist = get_store().recent_render_seconds(
+            novel, _platform_file_suffix(platform), limit=5)
+        base = {"samples": len(hist), "estimate_s": None,
+                "scenes": int(scenes or 0)}
+        if not hist:
+            return {**base, "basis": "no finished renders of this novel yet"}
+        durs = sorted(d for _ch, d in hist)
+        median = durs[len(durs) // 2]
+        per_scene = []
+        for ch, dur in hist:
+            sf = Path(nov.scenes_dir()) / f"ch{ch:03d}.json"
+            try:
+                n = len(json.loads(sf.read_text(encoding="utf-8")))
+            except Exception:
+                continue
+            if n > 0 and dur > 0:
+                per_scene.append(dur / n)
+        if scenes and per_scene:
+            per_scene.sort()
+            est = int(per_scene[len(per_scene) // 2] * int(scenes))
+            basis = (f"from {len(hist)} render(s), ~{int(median)}s each, "
+                     f"scaled to {int(scenes)} scenes")
+        else:
+            est = int(median)
+            basis = f"median of your last {len(hist)} render(s)"
+        return {**base, "estimate_s": est, "basis": basis}
 
     @app.post("/api/novels/{novel_id}/rights/approve")
     def approve_rights(novel_id: str):

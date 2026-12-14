@@ -566,6 +566,90 @@ class JobLifecycleTests(AnimeAppCase):
         self.assertTrue(keep.exists())
         self.assertTrue(outside.exists())
 
+    def test_script_upload_and_job_uses_it(self):
+        text = "Scene one text.\n\nScene two text.\n"
+        with self.make_client() as client:
+            r = client.post("/api/novels/testnovel/script",
+                            json={"text": text, "filename": "my script.txt"})
+            self.assertEqual(r.status_code, 201, r.text)
+            d = r.json()
+            self.assertTrue(d["script_file"].startswith("scripts/"), d)
+            self.assertEqual(d["scenes"], 2)
+            self.assertTrue((self.novel / d["script_file"]).is_file())
+            job_id = client.post("/api/jobs", json={
+                "novel": "testnovel", "chapter": 1,
+                "script_file": d["script_file"]}).json()["job_id"]
+            job = self.poll_job(self.store, job_id)
+            self.assertEqual(job["status"], "completed", job)
+            # stored absolute (the producer child resolves from any cwd)
+            self.assertTrue(Path(job["script_file"]).is_absolute())
+            self.assertEqual(Path(job["script_file"]).name,
+                             Path(d["script_file"]).name)
+            # missing script -> 404, escaping path -> 400
+            r = client.post("/api/jobs", json={
+                "novel": "testnovel", "chapter": 1,
+                "script_file": "scripts/nope.txt"})
+            self.assertEqual(r.status_code, 404, r.text)
+            r = client.post("/api/jobs", json={
+                "novel": "testnovel", "chapter": 1,
+                "script_file": "../escape.txt"})
+            self.assertEqual(r.status_code, 400, r.text)
+            r = client.post("/api/novels/testnovel/script", json={"text": " "})
+            self.assertEqual(r.status_code, 400)
+
+    def test_script_file_reaches_producer_argv(self):
+        script = self.novel / "scripts" / "s.txt"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("one scene", encoding="utf-8")
+        record = self.tmp / "argv.json"
+        out = self.novel / "videos" / "ch001_youtube.mp4"
+
+        def cmd(novel, chapter, platform="youtube"):
+            code = ("import json,sys,pathlib; "
+                    "pathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv)); "
+                    "o=pathlib.Path(sys.argv[2]); o.parent.mkdir(parents=True, exist_ok=True); "
+                    "o.write_bytes(b'x')")
+            return [sys.executable, "-c", code, str(record), str(out)]
+
+        store = JobStore(db_path=self.tmp / "argv.db", command_fn=cmd,
+                         progress_file=self.progress, stop_file=self.stop_file,
+                         root=self.root, log_dir=self.tmp / "logs")
+        try:
+            job = store.create("testnovel", 1, script_file=str(script))
+            store.start()
+            done = self.poll_job(store, job["id"])
+            self.assertEqual(done["status"], "completed", done)
+            argv = json.loads(record.read_text(encoding="utf-8"))
+            self.assertIn("--script-file", argv)
+            self.assertEqual(argv[argv.index("--script-file") + 1], str(script))
+        finally:
+            store.stop()
+
+    def test_snippet_command_carries_script_file(self):
+        cmd = jobs_mod.snippet_command("n", 1, script_file=r"C:\x\s.txt")
+        self.assertIn("script_file=", cmd[2])
+        self.assertNotIn("script_file=",
+                         jobs_mod.snippet_command("n", 1)[2])
+
+    def test_render_estimate_from_history(self):
+        with self.make_client() as client:
+            before = client.get("/api/estimate",
+                                params={"novel": "testnovel"}).json()
+            self.assertEqual(before["samples"], 0)
+            self.assertIsNone(before["estimate_s"])
+            self.run_completed_via_api(client)
+            self.run_completed_via_api(client)
+            d = client.get("/api/estimate", params={"novel": "testnovel"}).json()
+            self.assertEqual(d["samples"], 2)
+            self.assertGreaterEqual(d["estimate_s"] or 0, 0)
+            self.assertIn("median", d["basis"])
+            (self.novel / "scenes" / "ch001.json").write_text(
+                json.dumps([{}] * 4), encoding="utf-8")
+            d2 = client.get("/api/estimate", params={
+                "novel": "testnovel", "scenes": 8}).json()
+            self.assertEqual(d2["scenes"], 8)
+            self.assertIn("scaled to 8 scenes", d2["basis"])
+
     def test_project_delete_refused_while_render_active(self):
         (self.novel / "images").mkdir(parents=True, exist_ok=True)
         victim = self.novel / "images" / "a.png"

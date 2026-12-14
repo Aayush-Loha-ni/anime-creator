@@ -10,8 +10,10 @@ and stranded 7.2GB of RAM on a 31GB box.
 Every assertion here fails without the fix it pins.
 """
 import collections
+import inspect
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -173,6 +175,57 @@ class LaunchDetachedTests(unittest.TestCase):
             self.assertNotIn("PYTHONHOME", kwargs.get("env") or {})
             self.assertEqual((kwargs.get("env") or {}).get("PYTHONPATH"),
                              "C:/keepme")
+
+
+class ScriptFileTests(unittest.TestCase):
+    """A user-supplied script replaces the LLM script phase."""
+
+    def _write(self, text, suffix=".txt"):
+        f = tempfile.NamedTemporaryFile("w", suffix=suffix, delete=False,
+                                       encoding="utf-8")
+        f.write(text)
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+        return f.name
+
+    def test_plain_text_paragraphs_and_separators_become_scenes(self):
+        p = self._write("First line one.\nStill first.\n\nSecond scene.\n---\nThird scene.\n")
+        scenes = ep.load_script_file(p, 1)
+        self.assertEqual([s["scene_number"] for s in scenes], [1, 2, 3])
+        self.assertEqual(scenes[0]["narration"], "First line one. Still first.")
+        self.assertEqual(scenes[1]["narration"], "Second scene.")
+        self.assertEqual(scenes[2]["narration"], "Third scene.")
+        self.assertEqual(scenes[0]["characters"], [])
+
+    def test_json_scene_list_keeps_provided_fields(self):
+        data = [{"narration": "a", "image_prompt": "wide mill at night",
+                 "characters": ["klein"], "camera_move": "push-in"},
+                {"narration": "b"}]
+        scenes = ep.load_script_file(self._write(json.dumps(data), ".json"), 1)
+        self.assertEqual(len(scenes), 2)
+        self.assertEqual(scenes[0]["image_prompt"], "wide mill at night")
+        self.assertEqual(scenes[0]["characters"], ["klein"])
+        self.assertEqual(scenes[0]["camera_move"], "push-in")
+        self.assertEqual(scenes[1]["scene_number"], 2)
+
+    def test_dict_with_scenes_key_and_invalid_entries(self):
+        text = json.dumps({"scenes": ["one", {"narration": "two"},
+                                      {"image_prompt": "no speech"}, 7]})
+        scenes = ep.load_script_file(self._write(text, ".json"), 1)
+        self.assertEqual([s["narration"] for s in scenes], ["one", "two"])
+
+    def test_empty_script_raises(self):
+        with self.assertRaises(ValueError):
+            ep.load_script_file(self._write("   \n\n  \n"), 1)
+
+    def test_custom_script_never_reads_or_writes_the_scenes_cache(self):
+        src = inspect.getsource(ep._produce_inner)
+        self.assertLess(src.index("if script_file:"),
+                        src.index("elif scenes_file.exists():"),
+                        "a cached chapter script must not win over the "
+                        "user's custom script")
+        # and the CLI exposes it
+        self.assertIn('"--script-file"', inspect.getsource(ep.main))
 
 
 class H3VramGateTests(unittest.TestCase):

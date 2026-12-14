@@ -426,6 +426,18 @@
       </div>
       <p id="import-msg" class="dim"></p>
       <p class="hint">Files import in order as the next chapters. Pasting imports as one chapter. Nothing is overwritten.</p>
+      <details class="advanced" id="script-details">
+        <summary>Custom script (optional)</summary>
+        <p class="hint">Render your own script instead of the chapter text. Plain text: one scene per paragraph (blank line or --- between scenes). Or the pipeline's scenes JSON (a list, or {"scenes": [...]}).</p>
+        <textarea id="script-text" rows="4" placeholder="Paste a script here…"></textarea>
+        <input type="file" id="script-input-file" accept=".txt,.md,.json" style="margin-top:6px;color:var(--dim);font-size:12px">
+        <div class="row" style="margin-top:8px">
+          <button id="script-use-btn" class="small btn-solid">Use this script</button>
+          <button id="script-clear-btn" class="small btn-ghost hidden">Clear custom script</button>
+        </div>
+        <p id="script-msg" class="dim"></p>
+      </details>
+      <p id="estimate-line" class="dim" aria-live="polite"></p>
       <details class="advanced">
         <summary>Advanced options</summary>
       <label for="end-chapter">Through chapter (optional — batch)</label>
@@ -1204,7 +1216,61 @@ function fillChapters(novelId) {
     ["queued", "running"].includes(currentJob && currentJob.status);
   resetReadiness();
   refreshStoryboard();
+  refreshEstimate();
 }
+// Pre-render time estimate from this app's own job history, so the owner
+// can decide whether to render now. Custom-script scene count scales it.
+let customScript = null;  // {script_file, scenes} from /api/novels/{id}/script
+function fmtEstimate(s) {
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+async function refreshEstimate() {
+  const el = $("estimate-line");
+  if (!el) return;
+  const novel = $("novel").value;
+  if (!novel) { el.textContent = ""; return; }
+  try {
+    const qs = new URLSearchParams({ novel, platform: $("platform").value || "youtube" });
+    if (customScript && customScript.scenes) qs.set("scenes", String(customScript.scenes));
+    const d = await (await fetch("/api/estimate?" + qs)).json();
+    el.textContent = d.estimate_s
+      ? `Estimated render time: ~${fmtEstimate(d.estimate_s)} (${d.basis})`
+      : `Estimated render time: unknown yet (${d.basis})`;
+  } catch (e) { el.textContent = ""; }
+}
+$("script-input-file").addEventListener("change", async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  $("script-text").value = await f.text();
+  e.target.value = "";
+});
+$("script-use-btn").onclick = async () => {
+  const msg = $("script-msg"), novelId = $("novel").value;
+  const text = $("script-text").value;
+  if (!novelId) { msg.textContent = "Pick a novel first."; return; }
+  if (!text.trim()) { msg.textContent = "Paste a script or choose a .txt/.md/.json file first."; return; }
+  $("script-use-btn").disabled = true;
+  try {
+    const r = await api(`/api/novels/${encodeURIComponent(novelId)}/script`,
+      { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }) });
+    const d = await r.json();
+    customScript = d;
+    msg.textContent = `Using ${d.script_file} (${d.scenes} scene(s)).`;
+    $("script-clear-btn").classList.remove("hidden");
+    refreshEstimate();
+  } catch (e) { msg.textContent = e.message; }
+  finally { $("script-use-btn").disabled = false; }
+};
+$("script-clear-btn").onclick = () => {
+  customScript = null;
+  $("script-msg").textContent = "Custom script cleared - rendering the chapter text.";
+  $("script-clear-btn").classList.add("hidden");
+  refreshEstimate();
+};
+$("platform").addEventListener("change", refreshEstimate);
 function fmtDur(j) {
   if (!j.started_at || !j.finished_at) return "—";
   const s = Math.max(0, Math.round(j.finished_at - j.started_at));
@@ -1835,6 +1901,7 @@ $("generate").onclick = async () => {
   $("generate").disabled = true;  // synchronously: a double-click must not queue two jobs
   try {
     const body = { novel: $("novel").value, chapter: parseInt($("chapter").value, 10), quality: $("quality").value, platform: $("platform").value, overrides: collectOverrides() };
+    if (customScript) body.script_file = customScript.script_file;
     const endRaw = $("end-chapter").value.trim();
     if (endRaw) {
       const end = parseInt(endRaw, 10);
