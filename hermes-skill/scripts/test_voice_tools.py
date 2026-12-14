@@ -247,6 +247,8 @@ class LeakProbeTests(unittest.TestCase):
                         "for: a pop lyric prefixed to every generated line")
 
     def test_it_stays_quiet_on_clean_output(self):
+        if not (COSY / "ref.json").exists():
+            self.skipTest("no machine-local cosy-server/ref.json")
         ref = json.loads((COSY / "ref.json").read_text(encoding="utf-8"))
         self.assertEqual(
             self._detect(ref["text"],
@@ -277,6 +279,8 @@ class StaleReferenceTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if not (COSY / "ref.json").exists():
+            raise unittest.SkipTest("no machine-local cosy-server/ref.json")
         import server
         cls.server = server
         cls.ref = json.loads((COSY / "ref.json").read_text(encoding="utf-8"))

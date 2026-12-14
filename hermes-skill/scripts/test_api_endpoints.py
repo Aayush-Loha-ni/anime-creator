@@ -532,6 +532,8 @@ class ProducerSettingsTests(unittest.TestCase):
     def test_override_applies_only_for_that_render_and_restores(self):
         import contextlib
         orig_speed = ep.CONFIG.get("voice_speed")
+        if not ep.CONFIG_FILE.exists():
+            self.skipTest("no machine-local config.json")
         orig_disk = ep.CONFIG_FILE.read_text(encoding="utf-8")
         seen = {}
 
