@@ -226,6 +226,13 @@
   tbody tr:hover { background:rgba(124,58,237,.06); }
   tr.watched td { background:var(--acc-wash); }
   .tablewrap { overflow-x:auto; }
+  .jobs-scroll { max-height:480px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:var(--line2) transparent; }
+  .jobs-scroll::-webkit-scrollbar { width:8px; }
+  .jobs-scroll::-webkit-scrollbar-thumb { background:var(--line2); border-radius:999px; }
+  .jobs-scroll thead th { position:sticky; top:0; background:var(--panel); z-index:1; }
+  #outputs { max-height:680px; overflow-y:auto; scrollbar-width:thin; padding-right:2px; }
+  #outputs::-webkit-scrollbar { width:8px; }
+  #outputs::-webkit-scrollbar-thumb { background:var(--line2); border-radius:999px; }
   td .mono, td.mono { font-family:ui-monospace,Consolas,monospace; font-size:12.5px; }
   .dim { color:var(--dim); font-size:13px; } .err { color:var(--err); } .okmsg { color:var(--ok); }
   tbody td.dim { text-align:center; color:var(--muted); padding:28px 16px; }
@@ -522,7 +529,7 @@
         <span id="jobs-summary" class="dim" aria-live="polite"></span>
         <input type="text" id="jobs-search" placeholder="Search jobs…" aria-label="Search jobs">
       </div>
-      <div class="tablewrap"><table><thead><tr><th>Job</th><th>Novel</th><th>Ch</th><th>Status</th><th>Stage</th><th>Time</th><th></th></tr></thead>
+      <div class="tablewrap jobs-scroll"><table><thead><tr><th>Job</th><th>Novel</th><th>Ch</th><th>Status</th><th>Stage</th><th>Time</th><th></th></tr></thead>
       <tbody id="jobs"></tbody></table></div>
     </section>
     <section class="panel">
@@ -1361,6 +1368,8 @@ async function refreshJobs() {
       if (jobFilter === "failed" && j.status !== "failed") return false;
       return !q || `${j.novel} ${j.chapter} ${j.status} ${j.stage || ""}`.toLowerCase().includes(q);
     });
+    const _jw = $("jobs").closest(".tablewrap");
+    const _jst = _jw ? _jw.scrollTop : 0;
     $("jobs").innerHTML = visible.map(j =>
       `<tr${j.id === watchId ? ' class="watched"' : ""}><td><button class="small" data-job="${esc(j.id)}">${esc(j.id.slice(0, 8))}</button></td><td>${esc(j.novel)}</td><td>${j.chapter}${j.kind === "continue" ? " (resume)" : ""}${j.platform && j.platform !== "youtube" ? " · " + esc(j.platform) : ""}</td>` +
       `<td>${esc(j.status)}</td><td>${esc(j.stage || "")}</td><td>${fmtDur(j)}</td>` +
@@ -1368,6 +1377,7 @@ async function refreshJobs() {
       || (jobs.length
         ? '<tr><td colspan="7" class="dim" style="text-align:center;padding:18px">No jobs match this filter.</td></tr>'
         : '<tr><td colspan="7" class="dim" style="text-align:center;padding:18px">No jobs yet. <button type="button" class="small" onclick="showView(\'create\',true)">Generate your first episode</button></td></tr>');
+    if (_jw) _jw.scrollTop = _jst;  // keep the reader's place across repaints
     document.querySelectorAll("[data-job]").forEach(el => el.onclick = () => watchJob(el.dataset.job));
     document.querySelectorAll("[data-play]").forEach(el => el.onclick = () => watchJob(el.dataset.play));
     document.querySelectorAll("[data-use]").forEach(el => el.onclick = () => {
