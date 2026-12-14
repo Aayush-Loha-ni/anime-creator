@@ -10,7 +10,7 @@
   #define OutDir "dist"
 #endif
 #ifndef AppVersion
-  #define AppVersion "2.7.7"
+  #define AppVersion "2.7.8"
 #endif
 
 [Setup]

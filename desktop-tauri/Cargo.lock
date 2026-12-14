@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "anime-creator"
-version = "2.7.7"
+version = "2.7.8"
 dependencies = [
  "tauri",
  "tauri-build",
