@@ -192,7 +192,12 @@
     border-radius:12px; padding:var(--sp-4); margin-bottom:var(--sp-4);
     scroll-margin-top:76px; }
   section.panel h2 { font-size:13px; margin:0 0 var(--sp-3); text-transform:uppercase; letter-spacing:.08em; color:var(--txt); font-weight:600; display:flex; align-items:center; gap:var(--sp-2); }
+  /* Feature markers: every panel heading carries the same accent bar so a tab's
+     feature blocks are instantly identifiable; sub-headings get a diamond. */
+  section.panel h2::before { content:""; width:4px; height:14px; border-radius:2px; background:var(--grad); flex:none; }
   section.panel h2 .sp { flex:1; }
+  h3:not(.proj-title) { display:flex; align-items:center; gap:8px; }
+  h3:not(.proj-title)::before { content:""; width:7px; height:7px; border-radius:2px; background:var(--acc); transform:rotate(45deg); flex:none; }
   label { display:block; font-size:12.5px; font-weight:600; color:var(--dim); margin:var(--sp-3) 0 6px; letter-spacing:.02em; }
   select, input[type=text], input[type=number], input[type=file], textarea { width:100%; min-height:38px; padding:8px 10px; border-radius:8px; border:1px solid var(--line2); background:var(--inset); color:var(--txt); font-size:14px; font-family:inherit; }
   input[type=checkbox] { accent-color:var(--acc); width:17px; height:17px; }
@@ -308,7 +313,19 @@
   .seg-btn.on { background:var(--acc); color:#fff; border-color:transparent; }
   .hint { color:var(--muted); font-size:12px; margin:6px 0 0; }
   details.advanced { margin-top:var(--sp-3); border-top:1px solid var(--line); padding-top:10px; }
-  details.advanced > summary { cursor:pointer; color:var(--dim); font-size:13px; font-weight:550; }
+  /* Collapsible feature blocks read as toggles, not plain text: chip surface,
+     rotating caret signifier and an accent state while open (NN/g accordion
+     guidance: the heading itself must signal it expands). */
+  details > summary { list-style:none; cursor:pointer; display:flex; align-items:center; gap:8px;
+    padding:7px 12px; border-radius:9px; border:1px solid var(--line2);
+    background:var(--inset); color:var(--txt); font-size:13px; font-weight:600;
+    transition:border-color .12s ease, background .12s ease; }
+  details > summary::-webkit-details-marker { display:none; }
+  details > summary::before { content:"\25B8"; color:var(--acc-hi); font-size:12px; flex:none;
+    transition:transform .15s ease; }
+  details[open] > summary::before { transform:rotate(90deg); }
+  details > summary:hover { border-color:var(--acc); background:var(--acc-wash); }
+  details[open] > summary { border-color:var(--acc); background:var(--acc-wash); margin-bottom:10px; }
   .side-summary { border-top:1px solid var(--line); padding-top:var(--sp-3); margin-top:var(--sp-3); font-size:12px; color:var(--muted); line-height:1.5; }
   .side-summary b { color:var(--dim); font-weight:600; }
   /* Toasts */
@@ -631,7 +648,7 @@
       <p class="hint">Checks the latest GitHub release. Installing downloads the hash-verified Setup.exe, closes the app, installs, and reopens it. In dev trees, update via git pull instead.</p>
       <div id="settings-form"><p class="dim">Loading settings…</p></div>
       <details style="margin-top:14px">
-        <summary class="dim" style="cursor:pointer">Per-character voice speed &amp; pronunciations</summary>
+        <summary>Per-character voice speed &amp; pronunciations</summary>
         <div class="row" style="margin-top:10px">
           <input type="text" id="vs-name" placeholder="Character name" aria-label="Character name">
           <input type="number" id="vs-speed" value="1" min="0.5" max="2" step="0.05" style="width:96px;flex:none" aria-label="Speed">
