@@ -646,6 +646,17 @@
         <span id="upd-status" class="dim"></span>
       </div>
       <p class="hint">Checks the latest GitHub release. Installing downloads the hash-verified Setup.exe, closes the app, installs, and reopens it. In dev trees, update via git pull instead.</p>
+      <h3 style="margin-top:14px">Storage cleanup</h3>
+      <p class="hint">Free disk space by removing regenerable leftovers (temp renders, superseded stills, old logs…). Nothing is deleted until you scan, choose what to remove, and confirm.</p>
+      <div class="row" style="align-items:center">
+        <button id="cleanup-scan" class="small">Scan for cleanable space</button>
+        <span id="cleanup-note" class="dim" role="status"></span>
+      </div>
+      <div id="cleanup-results"></div>
+      <div class="row" style="margin-top:8px;align-items:center">
+        <button id="cleanup-run" class="small btn-solid hidden">Clean selected…</button>
+        <span id="cleanup-total" class="dim"></span>
+      </div>
       <div id="settings-form"><p class="dim">Loading settings…</p></div>
       <details style="margin-top:14px">
         <summary>Per-character voice speed &amp; pronunciations</summary>
@@ -3312,6 +3323,71 @@ document.addEventListener("visibilitychange", () => {
   $("upd-auto-check")?.addEventListener("change", saveUpdateSettings);
   $("upd-auto-install")?.addEventListener("change", saveUpdateSettings);
   $("upd-check-now")?.addEventListener("click", () => checkForUpdate(true));
+  // -- Storage cleanup: scan -> select -> two-step confirm -> delete.
+  let cleanupCats = [], cleanupArmed = false, cleanupArmTimer = null;
+  const cleanupSelectedIds = () =>
+    [...document.querySelectorAll(".cleanup-check:checked")].map(c => c.dataset.cat);
+  const cleanupSelectedBytes = () => {
+    const sel = new Set(cleanupSelectedIds());
+    return cleanupCats.filter(c => sel.has(c.id)).reduce((a, c) => a + c.bytes, 0);
+  };
+  function cleanupDisarm() {
+    cleanupArmed = false; clearTimeout(cleanupArmTimer);
+    const b = $("cleanup-run");
+    if (b && cleanupCats.length) b.textContent = `Clean selected (${fmtBytes(cleanupSelectedBytes())})…`;
+  }
+  function cleanupRefreshTotal() {
+    const btn = $("cleanup-run"), tot = $("cleanup-total");
+    const ids = cleanupSelectedIds();
+    cleanupDisarm();
+    btn.classList.toggle("hidden", !ids.length);
+    btn.textContent = `Clean selected (${fmtBytes(cleanupSelectedBytes())})…`;
+    tot.textContent = ids.length ? `${ids.length} ${ids.length === 1 ? "category" : "categories"} selected` : "";
+  }
+  async function cleanupScan() {
+    const note = $("cleanup-note"), box = $("cleanup-results"), runBtn = $("cleanup-run");
+    note.textContent = "Scanning…"; box.innerHTML = ""; runBtn.classList.add("hidden");
+    cleanupDisarm();
+    try {
+      const resp = await api("/api/cleanup/scan");
+      const data = await resp.json();
+      cleanupCats = data.categories || [];
+      box.innerHTML = cleanupCats.map(c => `
+        <label class="row" style="align-items:center;gap:8px;margin-top:4px;${c.bytes ? "" : "opacity:.55"}">
+          <input type="checkbox" class="cleanup-check" data-cat="${esc(c.id)}" ${c.default && c.bytes ? "checked" : ""} ${c.bytes ? "" : "disabled"}>
+          <span><b>${esc(c.label)}</b>${c.warning ? ' <span class="dim">(careful)</span>' : ""} — ${esc(c.detail)}</span>
+          <span class="dim" style="margin-left:auto;flex:none">${c.count ? `${c.count} file${c.count === 1 ? "" : "s"} · ${fmtBytes(c.bytes)}` : "nothing to clean"}</span>
+        </label>`).join("") || '<p class="dim">Nothing cleanable found.</p>';
+      box.querySelectorAll(".cleanup-check").forEach(ch => ch.addEventListener("change", cleanupRefreshTotal));
+      cleanupRefreshTotal();
+      note.textContent = `Found ${fmtBytes(data.total_bytes || 0)} cleanable. Review, then clean.`;
+    } catch (e) { note.textContent = "Scan failed: " + e.message; }
+  }
+  async function cleanupRun() {
+    const btn = $("cleanup-run"), note = $("cleanup-note");
+    const targets = cleanupSelectedIds();
+    if (!targets.length) return;
+    // Permission gate: first click only arms the button.
+    if (!cleanupArmed) {
+      cleanupArmed = true;
+      btn.textContent = `Really delete ${fmtBytes(cleanupSelectedBytes())}? Click again to confirm`;
+      cleanupArmTimer = setTimeout(cleanupDisarm, 8000);
+      return;
+    }
+    cleanupDisarm();
+    btn.disabled = true; note.textContent = "Cleaning…";
+    try {
+      const resp = await api("/api/cleanup/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ targets }) });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.detail || data.message || resp.statusText);
+      note.textContent = `Freed ${fmtBytes(data.freed_bytes || 0)}.`;
+      toast(`Cleanup freed ${fmtBytes(data.freed_bytes || 0)}.`, "ok");
+      await cleanupScan();
+    } catch (e) { note.textContent = "Cleanup failed: " + e.message; toast("Cleanup failed: " + e.message, "err"); }
+    btn.disabled = false;
+  }
+  $("cleanup-scan")?.addEventListener("click", cleanupScan);
+  $("cleanup-run")?.addEventListener("click", cleanupRun);
   const jobs = await refreshJobs();
   setInterval(() => { if (document.hidden) return; refreshJobs(); refreshOutputs(); }, 15000);
   attachActiveJob(jobs);  // resume showing a render already in progress

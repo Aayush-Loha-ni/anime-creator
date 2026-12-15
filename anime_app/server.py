@@ -43,6 +43,7 @@ import clients
 import keepawake
 import ledger as ledger_mod
 import setup as setup_mod
+import cleanup as cleanup_mod
 import updater as updater_mod
 import voice as voice_mod
 import jobs
@@ -315,6 +316,10 @@ class StillUploadReq(BaseModel):
 
 class TakeSelectReq(BaseModel):
     take: str = Field(min_length=1, max_length=200)
+
+
+class CleanupRunReq(BaseModel):
+    targets: list[str] = Field(max_length=32)
 
 
 class PreviewReq(BaseModel):
@@ -2290,6 +2295,26 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
             {k: v for k, v in req.model_dump().items() if v is not None})
         return {**saved, "current": APP_VERSION,
                 "installable": updater_mod.packaged_app_dir() is not None}
+
+    @app.get("/api/cleanup/scan")
+    def cleanup_scan():
+        """Read-only inventory of cleanable space (nothing is deleted)."""
+        novels = novels_module().list_novels(root=root)
+        return cleanup_mod.scan(root, novels)
+
+    @app.post("/api/cleanup/run")
+    def cleanup_run(req: CleanupRunReq):
+        """Delete the user-selected cleanup categories (re-derived
+        server-side from category ids). Refused mid-render: these files
+        are the producer's working set."""
+        if get_store().has_active() or jobs.foreign_render_alive(root=root):
+            raise HTTPException(409, "a render is in progress -- cleanup "
+                                     "is available when idle")
+        novels = novels_module().list_novels(root=root)
+        try:
+            return cleanup_mod.run(root, novels, req.targets)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
 
     @app.post("/api/issues/resolve-native")
     def resolve_issues_native(request: Request):
