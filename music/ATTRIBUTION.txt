@@ -1,0 +1,68 @@
+Anime Creator - bundled music library
+======================================
+
+The .mp3 files in this folder ship with the app as background-music
+beds for rendered episodes. All tracks are by Kevin MacLeod
+(incompetech.com), licensed under the Creative Commons Attribution
+4.0 International license (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+File names start with mood tags added by Anime Creator (e.g.
+"tense_dark_..."); the original titles follow. Modifications:
+re-encoded to 128 kbps MP3 and loudness-normalized.
+
+ATTRIBUTION (one line per track, in the format the artist requires):
+
+"Gathering Darkness" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Gathering%20Darkness.mp3
+
+"The Descent" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/The%20Descent.mp3
+
+"The House of Leaves" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/The%20House%20of%20Leaves.mp3
+
+"Impending Boom" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Impending%20Boom.mp3
+
+"Hidden Agenda" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Hidden%20Agenda.mp3
+
+"Almost in F" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Almost%20in%20F.mp3
+
+"Wholesome" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Wholesome.mp3
+
+"Sneaky Adventure" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sneaky%20Adventure.mp3
+
+"Sad Trio" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sad%20Trio.mp3
+
+"Meditation Impromptu 03" by Kevin MacLeod (incompetech.com)
+Licensed under Creative Commons: By Attribution 4.0
+https://creativecommons.org/licenses/by/4.0/
+Source: https://incompetech.com/music/royalty-free/mp3-royaltyfree/Meditation%20Impromptu%2003.mp3
+
+IMPORTANT FOR VIDEO CREATORS: when an episode ships with one of these
+beds, include the track's credit line above in the video description.
+That is what the CC BY 4.0 license requires.

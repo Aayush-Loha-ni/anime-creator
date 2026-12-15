@@ -23,14 +23,17 @@
 
 ## Music bed (licensed only)
 
-- `music/` holds Fesliyan beds (Dark Fog/Shadows/It Is Coming) + 
-- `ATTRIBUTION.txt` credit lines — paste into EVERY video description
-  that ships the bed, or risk strikes. `music_quarantine/` rips NEVER
-  auto-ship (copyright-risky).
-- Mix: mood-rotated bed via `pick_music_track` (deterministic hash of
-  dominant scene mood; same script = same bed), volume 0.15, ducking
-  under voice, 2s in / 3s out fades. Dead-silence tails are BY DESIGN
-  when no bed.
+- Shipped pool at app-root `music/` = CC-BY 4.0 Kevin MacLeod beds
+  (mood-named files; credits in `music/ATTRIBUTION.txt`). A novel's
+  own `music/` overrides the pool; an empty novel folder falls back
+  to it. `music_quarantine/` rips NEVER auto-ship (copyright-risky).
+- Credit the picked bed (assembly receipt `music_bed`) in EVERY video
+  description that ships it: "<Title>" by Kevin MacLeod
+  (incompetech.com), CC BY 4.0 — or risk Content-ID strikes.
+- Mix: `pick_music_track` mood-matches the dominant scene mood to a
+  track filename (synonym ring), deterministic hash fallback; same
+  script = same bed. Volume 0.15, ducking under voice, 2s in / 3s
+  out fades. Dead-silence tails are BY DESIGN when no bed anywhere.
 - `sfx/` empty = `sfx_whoosh` stays effectively off (also gated on hooks).
 
 ## Mastering

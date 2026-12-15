@@ -202,6 +202,18 @@ foreach ($d in 'chapters', 'videos', 'scenes', 'images', 'voice',
     # Safe extensions: chapter listing globs only *.txt/*.md.
     Write-Utf8NoBom (Join-Path $Staging "$d\.keep") ""
 }
+# Shipped starter music library (CC-BY Kevin MacLeod tracks -- see
+# music/ATTRIBUTION.txt): real beds replace the empty .keep placeholder
+# so every install has mood-matched music out of the box. Only the
+# tracked library files are copied; stray local files stay out.
+$musicSrc = Join-Path $Root 'music'
+if (Test-Path $musicSrc) {
+    Get-ChildItem $musicSrc -File |
+        Where-Object { $_.Name -eq 'ATTRIBUTION.txt' -or $_.Extension -eq '.mp3' } |
+        Copy-Item -Destination (Join-Path $Staging 'music') -Force
+} else {
+    Write-Warning "music/ missing -- shipping the empty music/ pool only"
+}
 # No novels\index.json is shipped: pipeline load_index() tolerates a
 # missing file ([]), and omitting it stops a Setup.exe upgrade from
 # overwriting the user's live novels registry with an empty one
