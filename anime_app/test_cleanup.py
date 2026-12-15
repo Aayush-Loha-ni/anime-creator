@@ -157,6 +157,54 @@ class CleanupUnitTests(unittest.TestCase):
             cleanup_mod.folders_for(self.root, [self.novel], "bogus",
                                     **self._kw())
 
+    def test_overview_app_vs_data(self):
+        _write(self.root / "anime_app" / "server.py", b"s" * 100)
+        ov = cleanup_mod.overview(self.root, [self.novel])
+        self.assertGreaterEqual(ov["app_bytes"], 100)
+        self.assertGreater(ov["data_bytes"], 0)
+        self.assertEqual(len(ov["novels"]), 1)
+        # Novel bytes must not also count toward app size.
+        self.assertLess(ov["app_bytes"], 100 + ov["data_bytes"])
+
+    def test_reset_all_keeps_app_and_settings(self):
+        _write(self.root / "anime_app" / "server.py", b"s" * 100)
+        _write(self.root / "anime_app" / "config.json", b"{}")
+        _write(self.root / "novels" / "index.json", b"{}")
+        db = self.tmp / "jobs.db"
+        _write(db, b"d" * 10)
+        _write(self.tmp / "jobs.db-wal", b"w" * 5)
+        logs = self.tmp / "logs"
+        _write(logs / "a.log", b"l" * 5)
+        kits = self.tmp / "kits"
+        _write(kits / "k.zip", b"k" * 5)
+        r = cleanup_mod.reset_all(self.root, [self.novel], jobs_db=db,
+                                  logs_dir=logs, kits_dir=kits)
+        self.assertFalse(self.novel.root.exists())
+        self.assertFalse((self.root / "novels" / "index.json").exists())
+        self.assertFalse(db.exists())
+        self.assertFalse((self.tmp / "jobs.db-wal").exists())
+        self.assertEqual(list(logs.iterdir()), [])
+        self.assertEqual(list(kits.iterdir()), [])
+        self.assertTrue((self.root / "anime_app" / "server.py").is_file())
+        self.assertTrue((self.root / "anime_app" / "config.json").is_file())
+        self.assertGreater(r["freed_bytes"], 0)
+        self.assertEqual(r["errors"], [])
+
+    def test_reset_all_legacy_keeps_app_root(self):
+        legacy = FakeNovel(self.root)
+        _write(self.root / "images" / "x.png", b"i" * 10)
+        _write(self.root / "chapters" / "c.txt", b"c" * 10)
+        _write(self.root / "anime_app" / "server.py", b"s" * 10)
+        _write(self.root / "novel.json", b"{}")
+        cleanup_mod.reset_all(self.root, [legacy],
+                              jobs_db=self.tmp / "no.db",
+                              logs_dir=self.tmp / "no_logs",
+                              kits_dir=self.tmp / "no_kits")
+        self.assertFalse((self.root / "images").exists())
+        self.assertFalse((self.root / "chapters").exists())
+        self.assertFalse((self.root / "novel.json").exists())
+        self.assertTrue((self.root / "anime_app" / "server.py").is_file())
+
     def test_scan_tolerates_none_root(self):
         # The dev server runs with root=None; scan must resolve the
         # app root itself instead of Path(None) crashing (live 500 bug).
@@ -177,6 +225,7 @@ class CleanupEndpointTests(AnimeAppCase):
         with self.make_client() as client:
             r = client.get("/api/cleanup/scan")
             self.assertEqual(r.status_code, 200, r.text)
+            self.assertIn("overview", r.json())
             cats = {c["id"]: c for c in r.json()["categories"]}
             self.assertEqual(cats["temp"]["bytes"], 100)
             self.assertEqual(cats["videos"]["count"], 1)
@@ -209,6 +258,16 @@ class CleanupEndpointTests(AnimeAppCase):
             self.assertTrue(any(str(self.novel / "_temp") in o for o in opened))
             self.assertTrue(popen.called)
             self.assertEqual(popen.call_args[0][0][0], "explorer.exe")
+
+    def test_reset_requires_typed_confirm_and_idle(self):
+        with self.make_client() as client:
+            r = client.post("/api/cleanup/reset", json={"confirm": "yes"})
+            self.assertEqual(r.status_code, 422)
+            with mock.patch.object(server_mod.jobs.JobStore, "has_active",
+                                   lambda self: True):
+                r = client.post("/api/cleanup/reset",
+                                json={"confirm": "RESET"})
+                self.assertEqual(r.status_code, 409)
 
 
 if __name__ == "__main__":

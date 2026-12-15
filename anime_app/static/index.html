@@ -2295,9 +2295,13 @@ function cleanupGroupHtml() {
   // Storage cleanup lives in the settings groups (next to Audio/Publish)
   // rather than as static page chrome, so it shares the group nav/search.
   return `<p class="hint">Free disk space by removing regenerable leftovers (temp renders, superseded stills, old logs…). Nothing is deleted until you scan, choose what to remove, and confirm. "Open folder" opens Explorer at the files so you can delete manually — rescan afterwards to refresh sizes.</p>` +
+    `<p id="cleanup-overview" class="dim" style="margin-top:6px">Run a scan to see how much space the app itself and your project data take.</p>` +
     `<div class="row" style="align-items:center"><button id="cleanup-scan" class="small">Scan for cleanable space</button><span id="cleanup-note" class="dim" role="status"></span></div>` +
     `<div id="cleanup-results"></div>` +
-    `<div class="row" style="margin-top:8px;align-items:center"><button id="cleanup-run" class="small btn-solid hidden">Clean selected…</button><span id="cleanup-total" class="dim"></span></div>`;
+    `<div class="row" style="margin-top:8px;align-items:center"><button id="cleanup-run" class="small btn-solid hidden">Clean selected…</button><span id="cleanup-total" class="dim"></span></div>` +
+    `<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px"><h4 style="margin:0 0 4px;color:var(--bad)">Remove all project data</h4>` +
+    `<p class="hint">Deletes every novel/project, the job history, logs and kits — leaving only the app itself and your settings (models, voices, API keys). This cannot be undone.</p>` +
+    `<button type="button" id="cleanup-reset" class="small" style="color:var(--bad)">Clean everything — keep only the app…</button></div>`;
 }
 function renderSettings(schema, values) {
   const form = $("settings-form"); if (!form) return;
@@ -3403,6 +3407,11 @@ document.addEventListener("visibilitychange", () => {
       box.querySelectorAll(".cleanup-check").forEach(ch => ch.addEventListener("change", cleanupRefreshTotal));
       cleanupRefreshTotal();
       note.textContent = `Found ${fmtBytes(data.total_bytes || 0)} cleanable. Review, then clean.`;
+      const ovEl = $("cleanup-overview");
+      if (ovEl && data.overview) {
+        const perNovel = (data.overview.novels || []).map(n => `${esc(n.title)} ${fmtBytes(n.bytes)}`).join(" · ");
+        ovEl.innerHTML = `App itself: <b>${fmtBytes(data.overview.app_bytes)}</b> · Project data: <b>${fmtBytes(data.overview.data_bytes)}</b>${perNovel ? `<br>${perNovel}` : ""}`;
+      }
     } catch (e) { note.textContent = "Scan failed: " + e.message; }
   }
   async function cleanupRun() {
@@ -3443,6 +3452,24 @@ document.addEventListener("visibilitychange", () => {
       } catch (err) {
         const note = $("cleanup-note");
         if (note) note.textContent = "Open folder failed: " + err.message;
+      }
+      return;
+    }
+    if (e.target.id === "cleanup-reset") {
+      const typed = prompt("This permanently deletes ALL projects, job history and logs. The app and your settings stay.\n\nType RESET to confirm:");
+      const note = $("cleanup-note");
+      if (typed !== "RESET") { if (note) note.textContent = "Reset cancelled."; return; }
+      try {
+        const resp = await api("/api/cleanup/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: typed }) });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || resp.statusText);
+        toast(`Removed ${(data.deleted || []).length} item(s), freed ${fmtBytes(data.freed_bytes || 0)}.`, "ok");
+        await loadProjects();
+        await refreshNovelSelects();
+        cleanupScan();
+      } catch (err) {
+        toast("Reset failed: " + err.message, "err");
+        if (note) note.textContent = "Reset failed: " + err.message;
       }
       return;
     }

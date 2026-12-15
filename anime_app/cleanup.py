@@ -15,6 +15,7 @@ Safety contract:
 import json
 import os
 import re
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -286,6 +287,133 @@ def folders_for(root, novels, category, **kw):
     return _folders(cols.get(category, []))
 
 
+_DATA_SUBDIRS = ("chapters", "scenes", "images", "videos", "voice",
+                 "music", "sfx", "characters", "dataset", "_temp", "scripts")
+_DATA_FILES = ("novel.json", "pinned.json", "rights_manifest.json")
+
+
+def _dir_bytes(path, skip=()):
+    """Total file bytes under path, skipping resolved dirs in `skip`
+    (the novels registry dir and legacy-novel data subdirs, which are
+    counted as project data instead of app size)."""
+    skip = {str(Path(s).resolve()).lower() for s in skip}
+    total, stack = 0, [Path(path)]
+    while stack:
+        d = stack.pop()
+        try:
+            entries = list(os.scandir(d))
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                if e.is_dir():
+                    if e.name == ".git":
+                        continue
+                    if str(Path(e.path).resolve()).lower() in skip:
+                        continue
+                    stack.append(Path(e.path))
+                else:
+                    total += e.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _is_legacy(novel, root):
+    try:
+        return Path(novel.root).resolve() == Path(root).resolve()
+    except OSError:
+        return False
+
+
+def _novel_data_bytes(novel, root):
+    nroot = Path(novel.root)
+    if _is_legacy(novel, root):
+        total = sum(_dir_bytes(nroot / sub) for sub in _DATA_SUBDIRS)
+        total += sum(_size(nroot / f) for f in _DATA_FILES)
+        return total
+    return _dir_bytes(nroot)
+
+
+def overview(root, novels):
+    """Where the space goes: app files vs project data, per novel."""
+    root = Path(root) if root is not None else HERE.parent
+    skip = [root / "novels"]
+    entries, data_total = [], 0
+    for novel in novels:
+        b = _novel_data_bytes(novel, root)
+        data_total += b
+        entries.append({
+            "id": getattr(novel, "id", None) or Path(novel.root).name,
+            "title": getattr(novel, "title", "") or Path(novel.root).name,
+            "bytes": b})
+        if _is_legacy(novel, root):
+            skip += [Path(novel.root) / sub for sub in _DATA_SUBDIRS]
+    return {"app_bytes": _dir_bytes(root, skip=skip),
+            "data_bytes": data_total, "novels": entries}
+
+
+def reset_all(root, novels, jobs_db=None, logs_dir=None, kits_dir=None):
+    """Delete ALL user data, keep the app: every novel folder (legacy
+    novels lose only their data subdirs/files), the novels registry,
+    job-history DB files, logs, kits and root _temp contents. Settings
+    and app binaries are untouched. Returns deleted paths + errors."""
+    root = Path(root) if root is not None else HERE.parent
+    deleted, errors, freed = [], [], 0
+
+    def _rm(p):
+        nonlocal freed
+        try:
+            freed += _dir_bytes(p) if p.is_dir() else _size(p)
+            if p.is_dir():
+                shutil.rmtree(p)
+            else:
+                p.unlink()
+            deleted.append(str(p))
+        except Exception as e:
+            errors.append(f"{p}: {e}")
+
+    novels_dir = (root / "novels").resolve()
+    for novel in novels:
+        nroot = Path(novel.root)
+        if _is_legacy(novel, root):
+            for sub in _DATA_SUBDIRS:
+                t = nroot / sub
+                if t.exists() and t.resolve().parent == nroot.resolve():
+                    _rm(t)
+            for f in _DATA_FILES:
+                t = nroot / f
+                if t.is_file():
+                    _rm(t)
+            continue
+        try:
+            inside = nroot.resolve().parent == novels_dir
+        except OSError:
+            inside = False
+        if inside and nroot.exists():
+            _rm(nroot)
+        else:
+            errors.append(f"{nroot}: outside novels/ -- remove manually")
+
+    idx = root / "novels" / "index.json"
+    if idx.is_file():
+        _rm(idx)
+
+    db = Path(jobs_db) if jobs_db else HERE / "jobs.db"
+    if db.parent.is_dir():
+        for cand in sorted(db.parent.glob(db.name + "*")):
+            if cand.is_file():
+                _rm(cand)
+
+    for d in (Path(logs_dir) if logs_dir else HERE / "logs",
+              Path(kits_dir) if kits_dir else HERE / "kits",
+              root / "_temp"):
+        if d.is_dir():
+            for entry in sorted(d.iterdir()):
+                _rm(entry)
+    return {"deleted": deleted, "errors": errors, "freed_bytes": freed}
+
+
 def scan(root, novels, **kw):
     """Read-only inventory: per-category file counts and sizes."""
     cols = _collect(root, novels, **kw)
@@ -300,7 +428,8 @@ def scan(root, novels, **kw):
                      "warning": bool(c.get("warning")),
                      "folders": _folders(files),
                      "count": len(files), "bytes": nbytes})
-    return {"categories": cats, "total_bytes": total}
+    return {"categories": cats, "total_bytes": total,
+            "overview": overview(root, novels)}
 
 
 def run(root, novels, targets, **kw):

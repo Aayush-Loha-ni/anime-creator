@@ -326,6 +326,10 @@ class CleanupOpenReq(BaseModel):
     category: str = Field(min_length=1, max_length=64)
 
 
+class CleanupResetReq(BaseModel):
+    confirm: str = Field(max_length=64)
+
+
 class PreviewReq(BaseModel):
     text: str = Field(min_length=1, max_length=600)
     speed: float = 1.0
@@ -2338,6 +2342,34 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
             except Exception:
                 continue
         return {"opened": opened}
+
+    @app.post("/api/cleanup/reset")
+    def cleanup_reset(req: CleanupResetReq):
+        """Remove ALL project data (novels, job history, logs, kits),
+        keep the app + settings. Requires typing RESET; refused
+        mid-render. The job store is stopped around the DB removal so
+        the history file is unlocked, then restarted on a fresh one."""
+        if req.confirm != "RESET":
+            raise HTTPException(422, "type RESET to confirm removing all "
+                                     "project data")
+        if get_store().has_active() or jobs.foreign_render_alive(root=root):
+            raise HTTPException(409, "a render is in progress -- reset "
+                                     "is available when idle")
+        novels = novels_module().list_novels(root=root)
+        store = get_store()
+        _stop = getattr(store, "stop", None)
+        if callable(_stop):
+            _stop()
+        try:
+            return cleanup_mod.reset_all(root, novels)
+        finally:
+            _start = getattr(store, "start", None)
+            if callable(_start):
+                _start()
+            try:
+                Path(store.stop_file).unlink(missing_ok=True)
+            except Exception:
+                pass
 
     @app.post("/api/issues/resolve-native")
     def resolve_issues_native(request: Request):
