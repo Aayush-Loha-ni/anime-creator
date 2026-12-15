@@ -266,6 +266,26 @@ def _collect(root, novels, comfy_output_dirs=None, logs_dir=None,
     return cols
 
 
+def _folders(files, cap=16):
+    """Unique parent folders holding `files` (for Open-folder actions)."""
+    seen = []
+    for p in files:
+        d = str(p.parent)
+        if d not in seen:
+            seen.append(d)
+        if len(seen) >= cap:
+            break
+    return sorted(seen)
+
+
+def folders_for(root, novels, category, **kw):
+    """Folders holding a category's files, derived server-side."""
+    if category not in _KNOWN:
+        raise ValueError(f"unknown cleanup category: {category}")
+    cols = _collect(root, novels, **kw)
+    return _folders(cols.get(category, []))
+
+
 def scan(root, novels, **kw):
     """Read-only inventory: per-category file counts and sizes."""
     cols = _collect(root, novels, **kw)
@@ -278,6 +298,7 @@ def scan(root, novels, **kw):
         cats.append({**{k: c[k] for k in ("id", "label", "detail", "default")
                        if k in c},
                      "warning": bool(c.get("warning")),
+                     "folders": _folders(files),
                      "count": len(files), "bytes": nbytes})
     return {"categories": cats, "total_bytes": total}
 

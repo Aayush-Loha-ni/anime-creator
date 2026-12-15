@@ -275,6 +275,11 @@
   .set-row label { width:250px; flex:none; margin:0; }
   .set-row .hint { margin:0; }
   .set-row select, .set-row input[type=text], .set-row input[type=number] { width:280px; max-width:100%; flex:none; }
+  .cleanup-row { display:grid; grid-template-columns:22px minmax(0,1fr) auto; column-gap:10px; align-items:start; padding:7px 0; border-bottom:1px solid var(--line); margin:0; }
+  .cleanup-row input[type=checkbox] { width:auto; margin-top:3px; }
+  .cleanup-row .cleanup-desc { min-width:0; }
+  .cleanup-row .cleanup-size { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .cleanup-row .cleanup-open { display:block; margin:4px 0 0 auto; }
   .set-group { margin-top:18px; scroll-margin-top:150px; }
   .step-chip { font-size:11.5px; padding:4px 9px; border-radius:999px; border:1px solid var(--line2); color:var(--muted); white-space:nowrap; flex:none; }
   .step-chip.on { background:var(--acc); border-color:transparent; color:#fff; font-weight:600; }
@@ -2231,7 +2236,7 @@ function updateTtsCurrent(repls) {
 function cleanupGroupHtml() {
   // Storage cleanup lives in the settings groups (next to Audio/Publish)
   // rather than as static page chrome, so it shares the group nav/search.
-  return `<p class="hint">Free disk space by removing regenerable leftovers (temp renders, superseded stills, old logs…). Nothing is deleted until you scan, choose what to remove, and confirm.</p>` +
+  return `<p class="hint">Free disk space by removing regenerable leftovers (temp renders, superseded stills, old logs…). Nothing is deleted until you scan, choose what to remove, and confirm. "Open folder" opens Explorer at the files so you can delete manually — rescan afterwards to refresh sizes.</p>` +
     `<div class="row" style="align-items:center"><button id="cleanup-scan" class="small">Scan for cleanable space</button><span id="cleanup-note" class="dim" role="status"></span></div>` +
     `<div id="cleanup-results"></div>` +
     `<div class="row" style="margin-top:8px;align-items:center"><button id="cleanup-run" class="small btn-solid hidden">Clean selected…</button><span id="cleanup-total" class="dim"></span></div>`;
@@ -3366,10 +3371,10 @@ document.addEventListener("visibilitychange", () => {
       const data = await resp.json();
       cleanupCats = data.categories || [];
       box.innerHTML = cleanupCats.map(c => `
-        <label class="row" style="align-items:center;gap:8px;margin-top:4px;${c.bytes ? "" : "opacity:.55"}">
+        <label class="cleanup-row" style="${c.bytes ? "" : "opacity:.55"}">
           <input type="checkbox" class="cleanup-check" data-cat="${esc(c.id)}" ${c.default && c.bytes ? "checked" : ""} ${c.bytes ? "" : "disabled"}>
-          <span><b>${esc(c.label)}</b>${c.warning ? ' <span class="dim">(careful)</span>' : ""} — ${esc(c.detail)}</span>
-          <span class="dim" style="margin-left:auto;flex:none">${c.count ? `${c.count} file${c.count === 1 ? "" : "s"} · ${fmtBytes(c.bytes)}` : "nothing to clean"}</span>
+          <span class="cleanup-desc"><b>${esc(c.label)}</b>${c.warning ? ' <span class="dim">(careful)</span>' : ""} — ${esc(c.detail)}</span>
+          <span class="cleanup-size dim">${c.count ? `${c.count} file${c.count === 1 ? "" : "s"} · ${fmtBytes(c.bytes)}` : "nothing to clean"}${c.folders && c.folders.length ? `<button type="button" class="small btn-ghost cleanup-open" data-open-cat="${esc(c.id)}" title="Open in Explorer: ${esc(c.folders.join("; "))}">${c.folders.length > 1 ? `Open folders (${c.folders.length})` : "Open folder"}</button>` : ""}</span>
         </label>`).join("") || '<p class="dim">Nothing cleanable found.</p>';
       box.querySelectorAll(".cleanup-check").forEach(ch => ch.addEventListener("change", cleanupRefreshTotal));
       cleanupRefreshTotal();
@@ -3401,7 +3406,22 @@ document.addEventListener("visibilitychange", () => {
   }
   // The cleanup buttons are rendered by renderSettings (dynamic), so
   // delegate clicks instead of binding elements that may not exist yet.
-  document.addEventListener("click", e => {
+  document.addEventListener("click", async e => {
+    const openBtn = e.target.closest?.("[data-open-cat]");
+    if (openBtn) {
+      e.preventDefault();  // do not toggle the row's checkbox
+      try {
+        const resp = await api("/api/cleanup/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ category: openBtn.dataset.openCat }) });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail || resp.statusText);
+        const note = $("cleanup-note");
+        if (note) note.textContent = `Opened ${(data.opened || []).length} folder(s) — delete there, then rescan to refresh.`;
+      } catch (err) {
+        const note = $("cleanup-note");
+        if (note) note.textContent = "Open folder failed: " + err.message;
+      }
+      return;
+    }
     if (e.target.id === "cleanup-scan") cleanupScan();
     else if (e.target.id === "cleanup-run") cleanupRun();
   });

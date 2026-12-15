@@ -322,6 +322,10 @@ class CleanupRunReq(BaseModel):
     targets: list[str] = Field(max_length=32)
 
 
+class CleanupOpenReq(BaseModel):
+    category: str = Field(min_length=1, max_length=64)
+
+
 class PreviewReq(BaseModel):
     text: str = Field(min_length=1, max_length=600)
     speed: float = 1.0
@@ -2315,6 +2319,25 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
             return cleanup_mod.run(root, novels, req.targets)
         except ValueError as e:
             raise HTTPException(422, str(e))
+
+    @app.post("/api/cleanup/open")
+    def cleanup_open(req: CleanupOpenReq):
+        """Open Explorer at the folders holding a category's files, so
+        the user can delete manually. Paths are derived server-side;
+        the client only names a category."""
+        novels = novels_module().list_novels(root=root)
+        try:
+            folders = cleanup_mod.folders_for(root, novels, req.category)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        opened = []
+        for f in folders:
+            try:
+                subprocess.Popen(["explorer.exe", f], close_fds=True)
+                opened.append(f)
+            except Exception:
+                continue
+        return {"opened": opened}
 
     @app.post("/api/issues/resolve-native")
     def resolve_issues_native(request: Request):

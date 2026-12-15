@@ -146,6 +146,17 @@ class CleanupUnitTests(unittest.TestCase):
         self.assertTrue((n / "images" / "ch001_h301_t1.mp4").is_file())
         self.assertTrue((n / "videos" / "ch001_youtube.mp4").is_file())
 
+    def test_folders_for_open(self):
+        folders = cleanup_mod.folders_for(self.root, [self.novel], "temp",
+                                          **self._kw())
+        self.assertIn(str(self.novel.root / "_temp"), folders)
+        self.assertIn(str(self.novel.root / "_temp" / "sub"), folders)
+        s = cleanup_mod.scan(self.root, [self.novel], **self._kw())
+        self.assertTrue(self._cat(s, "temp")["folders"])
+        with self.assertRaises(ValueError):
+            cleanup_mod.folders_for(self.root, [self.novel], "bogus",
+                                    **self._kw())
+
     def test_scan_tolerates_none_root(self):
         # The dev server runs with root=None; scan must resolve the
         # app root itself instead of Path(None) crashing (live 500 bug).
@@ -185,6 +196,19 @@ class CleanupEndpointTests(AnimeAppCase):
             # The finished video survives a temp-only cleanup.
             self.assertTrue((self.novel / "videos" / "ch001_youtube.mp4")
                             .is_file())
+
+    def test_open_folder_endpoint(self):
+        _write(self.novel / "_temp" / "junk.bin", b"j" * 10)
+        with mock.patch.object(server_mod.subprocess, "Popen") as popen, \
+                self.make_client() as client:
+            r = client.post("/api/cleanup/open", json={"category": "bogus"})
+            self.assertEqual(r.status_code, 422)
+            r = client.post("/api/cleanup/open", json={"category": "temp"})
+            self.assertEqual(r.status_code, 200, r.text)
+            opened = r.json()["opened"]
+            self.assertTrue(any(str(self.novel / "_temp") in o for o in opened))
+            self.assertTrue(popen.called)
+            self.assertEqual(popen.call_args[0][0][0], "explorer.exe")
 
 
 if __name__ == "__main__":
