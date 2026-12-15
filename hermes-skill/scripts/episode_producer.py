@@ -1366,8 +1366,7 @@ def rules_adherence(scenes):
     try:
         cast = sorted({c.lower().replace(" ", "_")
                        for s in (scenes or []) for c in s.get("characters", [])})
-        mus = list(Path(CONFIG.get("music_dir", "")).glob("*.mp3")) if Path(
-            CONFIG.get("music_dir", "")).exists() else []
+        mus = _music_tracks()
         log(f"  [RULES {RULES_VERSION}] codex areas: {sorted(RULES.keys())}", 2)
         log(f"  [RULES] music bed: {'OK (' + mus[0].name + ')' if mus else 'GAP — silent tails by design'}", 2)
         for c in cast:
@@ -9156,6 +9155,25 @@ def _promote_media(final_clip, output, scenes, dialogue_audios):
         candidate.unlink(missing_ok=True)
 
 # --- Video Assembler v2 (audio-master-first) -------------------------
+def _music_tracks():
+    """Bed candidates: the active novel's music folder wins; when it is
+    empty (per-novel folder, easy to forget), fall back to the app-level
+    pool at ROOT/music so one dropped-in library beds every novel."""
+    def _glob(d):
+        p = Path(d or "")
+        if not p.exists():
+            return []
+        return sorted(list(p.glob("*.mp3")) + list(p.glob("*.wav")))
+
+    tracks = _glob(CONFIG.get("music_dir", ""))
+    if tracks:
+        return tracks
+    pool = ROOT / "music"
+    if str(pool).lower() != str(CONFIG.get("music_dir", "")).lower():
+        return _glob(pool)
+    return tracks
+
+
 def pick_music_track(tracks, scenes=None):
     """P3: mood rotation instead of first-alphabetical (deterministic).
 
@@ -9179,6 +9197,30 @@ def pick_music_track(tracks, scenes=None):
         return tracks[0]
     moods = [str(s.get("mood", "") or "").lower() for s in scenes]
     dom = max(sorted(set(moods)), key=moods.count) if moods else ""
+    # Semantic match beats the hash: a track whose filename names the
+    # dominant mood (dark_fog for "tense") is the bed the user meant
+    # when they named their files. Small synonym ring for the moods
+    # the director actually emits; ties keep sorted order (max picks
+    # the first best), so the choice stays deterministic.
+    _syn = {"tense": {"dark", "suspense", "threat", "ominous", "coming"},
+            "dark": {"dark", "shadow", "fog", "gothic", "night"},
+            "grim": {"dark", "grim", "shadow", "death"},
+            "calm": {"calm", "soft", "piano", "ambient", "peaceful", "gentle"},
+            "sad": {"sad", "melancholy", "sorrow", "lonely", "piano"},
+            "hopeful": {"hope", "bright", "warm", "uplifting"},
+            "action": {"epic", "intense", "battle", "drive", "urgent"},
+            "mysterious": {"mystery", "secret", "fog", "shadow", "dark", "hidden"},
+            "romantic": {"love", "romantic", "soft", "piano"},
+            "eerie": {"eerie", "dark", "fog", "ominous", "ghost"}}
+    _want = set(re.findall(r"[a-z]+", dom)) | _syn.get(dom, set())
+    if _want:
+        def _score(t):
+            return len(_want & set(re.findall(
+                r"[a-z]+", Path(t).stem.lower())))
+        _best = max(tracks, key=_score)
+        if _score(_best) > 0:
+            log(f"  Music: mood match {Path(_best).name} for '{dom}'", 2)
+            return _best
     # M1: hash(str) is salted per process — md5 keeps it deterministic.
     idx = int(_hl.md5(dom.encode("utf-8")).hexdigest(), 16) % len(tracks)
     return tracks[idx]
@@ -9546,8 +9588,7 @@ def assemble_video_v2(scene_clips, scenes, dialogue_audios, chapter_num, subtitl
         capture_output=True, timeout=300).returncode == 0 and vcat.exists()
 
     # 3. Mux once: single AAC encode. Optional one-pass music duck.
-    music_dir = Path(CONFIG.get("music_dir", ""))
-    mus = sorted(list(music_dir.glob("*.mp3")) + list(music_dir.glob("*.wav"))) if music_dir.exists() else []
+    mus = _music_tracks()
     muxed = temp / "v2mux.mp4"
     _bed = pick_music_track(mus, scenes)
     _mix_rc, _fnorm_rc, _bed_name = None, None, None

@@ -584,6 +584,32 @@ class ProducerSettingsTests(unittest.TestCase):
         self.assertIn("nope.mp3", out.getvalue())
         self.assertIn("not found", out.getvalue())
 
+    def test_music_mood_match_by_filename(self):
+        tracks = [Path("bright_piano.mp3"), Path("dark_fog.mp3")]
+        scenes = [{"mood": "tense"}, {"mood": "tense"}, {"mood": "calm"}]
+        with patch.dict(ep.CONFIG, {"music_track": ""}):
+            got = ep.pick_music_track(tracks, scenes)
+        self.assertEqual(Path(got).name, "dark_fog.mp3")
+
+    def test_music_tracks_pool_fallback(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            novel_music = base / "novel_music"
+            novel_music.mkdir()
+            pool_music = base / "music"
+            pool_music.mkdir()
+            (pool_music / "pool_track.mp3").write_bytes(b"x")
+            with patch.dict(ep.CONFIG, {"music_dir": str(novel_music)}), \
+                    patch.object(ep, "ROOT", base):
+                # Empty novel folder -> app pool beds the novel.
+                self.assertEqual(
+                    [p.name for p in ep._music_tracks()], ["pool_track.mp3"])
+                # Novel folder with its own track wins over the pool.
+                (novel_music / "novel_track.mp3").write_bytes(b"x")
+                self.assertEqual(
+                    [p.name for p in ep._music_tracks()], ["novel_track.mp3"])
+
     def test_select_options_match_producer_constants(self):
         # Dashboard/workbench selects are built from ep constants; the
         # settings schema hardcodes the same lists for override validation.

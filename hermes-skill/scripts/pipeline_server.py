@@ -2035,12 +2035,9 @@ async def api_settings_batch(request: Request, req: SettingsBatchReq):
 
 @app.get("/api/music/tracks")
 async def api_music_tracks():
-    """Filenames in the producer's music dir (same glob pick_music_track uses)."""
+    """Filenames from _music_tracks (novel folder, else the app pool)."""
     try:
-        raw = ep.CONFIG.get("music_dir")
-        d = Path(raw) if raw else None
-        tracks = sorted(p.name for p in
-                        list(d.glob("*.mp3")) + list(d.glob("*.wav"))) if d and d.exists() else []
+        tracks = sorted(p.name for p in ep._music_tracks())
     except Exception:
         tracks = []
     return {"tracks": tracks}
