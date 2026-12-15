@@ -2304,6 +2304,12 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
         return {**saved, "current": APP_VERSION,
                 "installable": updater_mod.packaged_app_dir() is not None}
 
+    @app.get("/api/cleanup/overview")
+    def cleanup_overview():
+        """App vs project-data sizes only (sidebar storage line)."""
+        novels = novels_module().list_novels(root=root)
+        return cleanup_mod.overview(root, novels)
+
     @app.get("/api/cleanup/scan")
     def cleanup_scan():
         """Read-only inventory of cleanable space (nothing is deleted)."""

@@ -270,6 +270,17 @@ class CleanupEndpointTests(AnimeAppCase):
             self.assertTrue(popen.called)
             self.assertEqual(popen.call_args[0][0][0], "explorer.exe")
 
+    def test_overview_endpoint(self):
+        _write(self.novel / "images" / "x.png", b"i" * 10)
+        with self.make_client() as client:
+            r = client.get("/api/cleanup/overview")
+            self.assertEqual(r.status_code, 200, r.text)
+            ov = r.json()
+            self.assertGreaterEqual(ov["app_bytes"], 0)
+            self.assertGreater(ov["data_bytes"], 0)
+            self.assertEqual(len(ov["novels"]), 1)
+            self.assertGreater(ov["novels"][0]["parts"]["images"], 0)
+
     def test_reset_requires_typed_confirm_and_idle(self):
         with self.make_client() as client:
             r = client.post("/api/cleanup/reset", json={"confirm": "yes"})

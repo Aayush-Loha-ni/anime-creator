@@ -51,12 +51,13 @@
   .brand .sub { font-size:11px; color:var(--muted); }
   .nav { display:flex; flex-direction:column; gap:var(--sp-1); }
   .nav a { display:flex; align-items:center; gap:10px; height:36px; padding:var(--sp-2) 10px; border-radius:8px;
-    color:var(--dim); text-decoration:none; font-size:13.5px; font-weight:550; }
+    color:var(--dim); text-decoration:none; font-size:13.5px; font-weight:550; position:relative; }
   .nav a svg { width:18px; height:18px; flex:none; }
   .nav a:hover { background:var(--panel2); color:var(--txt); }
-  .nav a.active { background:var(--acc); color:#fff; }
+  .nav a.active { background:var(--acc-wash); color:var(--txt); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--acc) 45%, transparent); }
+  .nav a.active::before { content:""; position:absolute; left:-12px; top:8px; bottom:8px; width:3px; border-radius:0 3px 3px 0; background:var(--grad); }
   .nav a kbd { margin-left:auto; font-family:"JetBrains Mono",ui-monospace,Consolas,monospace; font-size:11px; color:var(--faint); }
-  .nav a.active kbd { color:rgba(255,255,255,.75); }
+  .nav a.active kbd { color:var(--dim); }
   .nav-sub { display:none; flex-direction:column; gap:2px; margin:2px 0 4px 27px; }
   .nav-sub.open { display:flex; }
   .nav-sub-item { display:flex; align-items:center; min-height:32px; height:32px; padding:6px 10px; border-radius:7px;
@@ -74,6 +75,10 @@
   .svc.on { color:var(--txt); } .svc.on .sdot { background:var(--ok); box-shadow:0 0 0 3px rgba(16,185,129,.18); }
   .svc.off .sdot { background:var(--bad); }
   .side-foot { font-size:11px; color:var(--faint); margin-top:10px; }
+  .side-storage { border-top:1px solid var(--line); padding-top:10px; margin-top:10px; font-size:11.5px; color:var(--muted); }
+  .side-storage b { color:var(--txt); font-weight:600; }
+  .side-storage .sbar { display:flex; height:6px; border-radius:99px; overflow:hidden; background:var(--inset); border:1px solid var(--line); margin-top:6px; }
+  .side-storage .sbar span { display:block; height:100%; }
   .mainwrap { flex:1; min-width:0; display:flex; flex-direction:column; }
   .topbar { display:flex; align-items:center; gap:var(--sp-3); height:56px; padding:var(--sp-2) var(--sp-6);
     border-bottom:1px solid var(--line-soft); background:var(--topbar-bg);
@@ -172,7 +177,7 @@
     .side-spacer { display:none; }
     #queue-summary { display:none; }
     .svc-list { flex-direction:row; flex-wrap:wrap; border-top:none; padding-top:0; margin-left:auto; }
-    .side-foot { display:none; }
+    .side-foot, .side-storage { display:none; }
     .create-grid, .connect-grid { grid-template-columns:1fr; }
     .view-narrow { max-width:none; }
   }
@@ -189,7 +194,8 @@
     .topbar .crumb { display:none; }
   }
   section.panel { background:var(--panel); border:1px solid var(--line-soft);
-    border-radius:12px; padding:var(--sp-4); margin-bottom:var(--sp-4);
+    border-radius:14px; padding:var(--sp-4); margin-bottom:var(--sp-4);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.04), 0 10px 28px rgba(0,0,0,.18);
     scroll-margin-top:76px; }
   section.panel h2 { font-size:13px; margin:0 0 var(--sp-3); text-transform:uppercase; letter-spacing:.08em; color:var(--txt); font-weight:600; display:flex; align-items:center; gap:var(--sp-2); }
   /* Feature markers: every panel heading carries the same accent bar so a tab's
@@ -206,9 +212,9 @@
   select::placeholder, input::placeholder, textarea::placeholder { color:var(--faint); }
   button, a.dlbtn { min-height:36px; padding:7px var(--sp-3); border-radius:8px; border:1px solid var(--line2); background:var(--panel2); color:var(--txt); cursor:pointer; font-size:13.5px; font-weight:550; }
   button:hover, a.dlbtn:hover { border-color:var(--acc-hi); background:var(--panel2); }
-  button.primary { background:var(--acc); border:1px solid transparent; color:#fff; font-weight:600; width:100%; min-height:44px; padding:10px 16px; margin-top:0;
-    border-radius:8px; font-size:14px; }
-  button.primary:hover { filter:brightness(1.1); }
+  button.primary { background:var(--grad); border:1px solid transparent; color:#fff; font-weight:600; width:100%; min-height:44px; padding:10px 16px; margin-top:0;
+    border-radius:12px; font-size:14px; box-shadow:0 8px 24px rgba(124,58,237,.40); }
+  button.primary:hover { filter:brightness(1.12); }
   button.primary:active { transform:translateY(1px); }
   button:disabled { opacity:.45; cursor:wait; }
   button.small, a.dlbtn.small { min-height:30px; padding:5px 10px; font-size:12.5px; border-radius:7px; }
@@ -295,9 +301,15 @@
   .storage-row .storage-sub { display:block; font-size:11px; margin-top:1px; }
   .storage-row .storage-size { font-variant-numeric:tabular-nums; white-space:nowrap; }
   .set-group { margin-top:18px; scroll-margin-top:150px; }
-  .step-chip { font-size:11.5px; padding:4px 9px; border-radius:999px; border:1px solid var(--line2); color:var(--muted); white-space:nowrap; flex:none; }
-  .step-chip.on { background:var(--acc); border-color:transparent; color:#fff; font-weight:600; }
-  .step-chip.done { background:var(--acc-wash); color:var(--txt); border-color:transparent; }
+  .psteps { display:flex; align-items:flex-start; margin-top:12px; }
+  .pstep { display:flex; flex-direction:column; align-items:center; gap:6px; flex:0 1 80px; min-width:48px; text-align:center; }
+  .pstep .pdot { width:26px; height:26px; border-radius:99px; display:grid; place-items:center; font-size:12px; background:var(--inset); border:1px solid var(--line2); color:var(--muted); }
+  .pstep.done .pdot { background:var(--ok); border-color:transparent; color:#06130d; font-weight:700; }
+  .pstep.now .pdot { background:var(--grad); border-color:transparent; color:#fff; font-weight:700; box-shadow:0 0 0 5px var(--acc-wash); }
+  .pstep .plabel { font-size:11px; color:var(--muted); font-weight:550; line-height:1.25; }
+  .pstep.now .plabel { color:var(--txt); }
+  .plink { flex:1; height:2px; background:var(--line2); margin-top:13px; border-radius:2px; min-width:10px; }
+  .plink.done { background:var(--ok); }
   .set-group h3 { font-size:15px; font-weight:600; }
   .set-tools { position:sticky; top:56px; z-index:4; background:var(--panel); padding:var(--sp-2) 0 6px; }
   .set-nav { display:flex; gap:6px; flex-wrap:wrap; margin-top:var(--sp-2); }
@@ -315,8 +327,8 @@
   .render-card { display:flex; flex-direction:column; }
   .render-card pre.log { flex:none; height:180px; overflow:auto; }
   .render-card pre.log.log-collapsed { max-height:44px; }
-  .btn-solid { background:var(--acc); color:#fff; border-color:transparent; }
-  .btn-solid:hover { border-color:transparent; filter:brightness(1.1); }
+  .btn-solid { background:var(--grad); color:#fff; border-color:transparent; box-shadow:0 4px 14px rgba(124,58,237,.35); }
+  .btn-solid:hover { border-color:transparent; filter:brightness(1.12); }
   .btn-ghost { background:transparent; border-color:transparent; color:var(--dim); }
   .btn-ghost:hover { color:var(--txt); background:var(--panel2); border-color:transparent; }
   .skel { height:113px; border-radius:10px; margin:10px 0;
@@ -329,7 +341,7 @@
   .seg { display:flex; gap:var(--sp-1); background:var(--inset); border:1px solid var(--line2); border-radius:8px; padding:2px; }
   .seg-btn { flex:1; min-height:32px; padding:5px 10px; border-radius:6px; border:1px solid transparent; background:transparent; color:var(--dim); font-size:13px; }
   .seg-btn:hover { background:var(--panel2); border-color:transparent; color:var(--txt); }
-  .seg-btn.on { background:var(--acc); color:#fff; border-color:transparent; }
+  .seg-btn.on { background:var(--panel2); color:var(--txt); border-color:var(--line2); font-weight:600; box-shadow:0 2px 8px rgba(0,0,0,.30); }
   .hint { color:var(--muted); font-size:12px; margin:6px 0 0; }
   details.advanced { margin-top:var(--sp-3); border-top:1px solid var(--line); padding-top:10px; }
   /* Collapsible feature blocks read as toggles, not plain text: chip surface,
@@ -407,6 +419,11 @@
       <div class="svc" id="svc-comfyui"><span class="sdot"></span><span class="sname">ComfyUI :8188</span></div>
       <div class="svc" id="svc-tts"><span class="sdot"></span><span class="sname">TTS :5003</span></div>
       <div class="svc" id="svc-ffmpeg"><span class="sdot"></span><span class="sname">ffmpeg</span></div>
+    </div>
+    <div class="side-storage" id="side-storage" style="display:none">
+      <div>Storage: <b id="side-storage-total"></b> used</div>
+      <div class="sbar"><span id="side-storage-app" style="background:var(--acc)"></span><span id="side-storage-data" style="background:var(--acc2)"></span></div>
+      <div id="side-storage-sub" style="margin-top:4px"></div>
     </div>
     <div class="side-foot">Local pipeline · <span id="app-version" title="Check for updates" style="cursor:pointer">v2.7.17</span> <a id="update-note" href="#" target="_blank" rel="noopener" style="display:none;color:var(--acc2);text-decoration:none"></a> <button type="button" id="update-install" class="small" style="display:none">Install update &amp; restart</button></div>
   </aside>
@@ -2726,10 +2743,13 @@ const STUDIO_ANIM_STYLES = ANIM_STYLES.map(s => [s.k, s.label]);
 let studioScenes = [];
 function renderStudioSteps(currentIdx, doneAll) {
   const box = $("studio-steps"); if (!box) return;
-  box.innerHTML = STUDIO_STEPS.map(([key, label], i) => {
-    const cls = doneAll || i < currentIdx ? "step-chip done" : i === currentIdx ? "step-chip on" : "step-chip";
-    return `<span class="${cls}">${esc(label)}</span>`;
-  }).join("");
+  box.innerHTML = `<div class="psteps">` + STUDIO_STEPS.map(([key, label], i) => {
+    const state = doneAll || i < currentIdx ? "done" : i === currentIdx ? "now" : "";
+    const dot = state === "done" ? "✓" : (i + 1);
+    const link = i < STUDIO_STEPS.length - 1
+      ? `<span class="plink ${state === "done" ? "done" : ""}"></span>` : "";
+    return `<div class="pstep ${state}"><span class="pdot">${dot}</span><span class="plabel">${esc(label)}</span></div>${link}`;
+  }).join("") + `</div>`;
 }
 function updateStudioProgress(j) {
   const phase = $("studio-phase"); if (!phase) return;
@@ -3395,6 +3415,21 @@ document.addEventListener("visibilitychange", () => {
     btn.textContent = `Clean selected (${fmtBytes(cleanupSelectedBytes())})…`;
     tot.textContent = ids.length ? `${ids.length} ${ids.length === 1 ? "category" : "categories"} selected` : "";
   }
+  async function loadSideStorage() {
+    const host = $("side-storage");
+    if (!host) return;
+    try {
+      const ov = await (await api("/api/cleanup/overview")).json();
+      const accounted = (ov.app_bytes || 0) + (ov.data_bytes || 0);
+      if (!accounted) return;
+      $("side-storage-total").textContent = fmtBytes(accounted);
+      $("side-storage-app").style.width = (100 * ov.app_bytes / accounted) + "%";
+      $("side-storage-data").style.width = (100 * ov.data_bytes / accounted) + "%";
+      $("side-storage-sub").textContent = `App ${fmtBytes(ov.app_bytes)} · Projects ${fmtBytes(ov.data_bytes)}`;
+      host.style.display = "";
+    } catch (e) { /* sidebar storage is decorative; stay hidden on failure */ }
+  }
+  loadSideStorage();
   async function cleanupScan() {
     const note = $("cleanup-note"), box = $("cleanup-results"), runBtn = $("cleanup-run");
     note.textContent = "Scanning…"; box.innerHTML = ""; runBtn.classList.add("hidden");
@@ -3453,7 +3488,7 @@ document.addEventListener("visibilitychange", () => {
       if (!resp.ok) throw new Error(data.detail || data.message || resp.statusText);
       note.textContent = `Freed ${fmtBytes(data.freed_bytes || 0)}.`;
       toast(`Cleanup freed ${fmtBytes(data.freed_bytes || 0)}.`, "ok");
-      await cleanupScan();
+      await cleanupScan(); loadSideStorage();
     } catch (e) { note.textContent = "Cleanup failed: " + e.message; toast("Cleanup failed: " + e.message, "err"); }
     btn.disabled = false;
   }
@@ -3486,7 +3521,7 @@ document.addEventListener("visibilitychange", () => {
         toast(`Removed ${(data.deleted || []).length} item(s), freed ${fmtBytes(data.freed_bytes || 0)}.`, "ok");
         await loadProjects();
         await refreshNovelSelects();
-        cleanupScan();
+        cleanupScan(); loadSideStorage();
       } catch (err) {
         toast("Reset failed: " + err.message, "err");
         if (note) note.textContent = "Reset failed: " + err.message;
