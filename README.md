@@ -53,9 +53,11 @@ chapters, and press **Generate**.
 
 ## Features
 
-- **Create** — novels (create / rename / delete), multi-file chapter upload or paste,
-  batch rendering, episode presets, per-render overrides (quality, platform 16:9/9:16,
-  captions, voice speed, music), publish-kit download and direct publish behind a rights gate.
+- **Create** — batch rendering, episode presets, per-render overrides (quality,
+  platform 16:9/9:16, captions, voice speed, music), publish-kit download and
+  direct publish behind a rights gate.
+- **Projects** — manage novels here: create, rename, delete, add chapters
+  (multi-file upload or paste) per project, and browse/edit project files.
 - **Storyboard** — every scene with its still, hook score and status; edit lines/shot/mood,
   set a per-scene animation style, redo individual scenes, contact sheet.
 - **History** — job queue with All/Running/Completed/Failed filters and search, distinct

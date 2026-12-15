@@ -440,14 +440,7 @@
         <button type="button" class="seg-btn" data-seg-for="ov-subtitles" data-seg-val="0" aria-pressed="false">Sidecar .srt only</button>
       </div>
       <select id="ov-subtitles" class="hidden" aria-hidden="true" tabindex="-1"><option value="1">Burned in</option><option value="0">Sidecar .srt only</option></select>
-      <label style="margin-top:14px">Add chapters to this novel</label>
-      <textarea id="import-text" rows="3" placeholder="Paste chapter text, or choose .txt/.md files below…"></textarea>
-      <input type="file" id="import-file" accept=".txt,.md,text/plain" multiple style="margin-top:6px;color:var(--dim);font-size:12px">
-      <div class="row" style="margin-top:8px">
-        <button id="import-btn" class="small btn-solid">Import chapter(s)</button>
-      </div>
-      <p id="import-msg" class="dim"></p>
-      <p class="hint">Files import in order as the next chapters. Pasting imports as one chapter. Nothing is overwritten.</p>
+      <p class="hint">Add or import chapters in the Projects tab.</p>
       <details class="advanced" id="script-details">
         <summary>Custom script (optional)</summary>
         <p class="hint">Render your own script instead of the chapter text. Plain text: one scene per paragraph (blank line or --- between scenes). Or the pipeline's scenes JSON (a list, or {"scenes": [...]}).</p>
@@ -474,17 +467,6 @@
       <select id="ov-music-track"><option value="">Automatic</option></select>
       <p class="hint">Automatic matches the episode's dominant mood to a track name (e.g. <code>dark_fog.mp3</code> for tense scenes) and ducks it under the voice. Drop .mp3/.wav files into the novel's <code>music/</code> folder — or the app's <code>music/</code> folder to share across novels.</p>
       </details>
-      <div class="row" id="novel-create-row" style="margin-top:10px">
-        <input type="text" id="new-novel-title" placeholder="New novel title" aria-label="New novel title">
-        <button id="new-novel-btn" class="small">Create novel</button>
-        <button id="rename-novel-btn" class="small btn-ghost">Rename novel</button>
-        <button id="delete-novel-btn" class="small btn-ghost" style="color:var(--bad);flex:none" title="Permanently delete the selected novel and all its files">Delete novel</button>
-      </div>
-      <div class="row hidden" id="rename-row" style="margin-top:10px">
-        <input type="text" id="rename-input" aria-label="Novel title">
-        <button id="rename-save" class="small btn-solid" style="flex:none">Save</button>
-        <button id="rename-cancel" class="small btn-ghost" style="flex:none">Cancel</button>
-      </div>
       <p id="novel-msg" class="dim"></p>
       <p id="settings-summary" class="dim">Settings: (not queried yet)</p>
       <p class="dim">Quality and every pipeline setting live in the Settings tab.
@@ -732,7 +714,12 @@
         <span style="flex:1"></span>
         <button type="button" class="small" style="flex:none" onclick="loadProjects()">Refresh</button>
       </div>
-      <p class="hint">Each novel is a project whose folder lives under <code>novels/</code>. Pick a subfolder to browse its files here — it also opens in your file manager so you can edit files directly. Click a file to open it.</p>
+      <p class="hint">Each novel is a project whose folder lives under <code>novels/</code>. Create, rename, delete, and add chapters per project below. Pick a subfolder to browse its files here — it also opens in your file manager so you can edit files directly. Click a file to open it.</p>
+      <div class="row" style="margin-top:10px">
+        <input type="text" id="proj-new-title" placeholder="New novel title" aria-label="New novel title">
+        <button type="button" id="proj-new-btn" class="small btn-solid" style="flex:none">Create novel</button>
+      </div>
+      <p id="proj-msg" class="dim" role="status"></p>
       <div id="projects-list"><p class="dim">Loading…</p></div>
     </section>
   </div></section>
@@ -1665,7 +1652,7 @@ async function loadProjects() {
   try {
     const projects = await (await api("/api/projects")).json();
     if (!projects.length) {
-      box.innerHTML = '<div class="proj-empty">No novels yet — import a chapter in Create to start your first project.</div>';
+      box.innerHTML = '<div class="proj-empty">No novels yet — create your first project above.</div>';
       return;
     }
     const styleLabel = k => (ANIM_STYLES.find(s => s.k === k) || {}).label || k;
@@ -1696,6 +1683,21 @@ async function loadProjects() {
           </div>
         </header>
         ${chips ? `<div class="proj-chips">${chips}</div>` : ""}
+        <div class="row" style="margin-top:8px">
+          <button type="button" class="small btn-ghost" data-proj-rename="${esc(p.id)}">Rename</button>
+          <button type="button" class="small btn-ghost" data-proj-chapters="${esc(p.id)}">Add chapters</button>
+          <button type="button" class="small btn-ghost" data-proj-delete="${esc(p.id)}" style="color:var(--bad)" title="Permanently delete this novel and all its files">Delete</button>
+        </div>
+        <div class="proj-rename hidden" id="proj-rename-${esc(p.id)}" style="margin-top:8px">
+          <div class="row"><input type="text" class="proj-rename-input" value="${esc(p.title)}" aria-label="Novel title"><button type="button" class="small btn-solid" data-proj-rename-save="${esc(p.id)}" style="flex:none">Save</button><button type="button" class="small btn-ghost" data-proj-rename-cancel="${esc(p.id)}" style="flex:none">Cancel</button></div>
+        </div>
+        <div class="proj-addch hidden" id="proj-addch-${esc(p.id)}" style="margin-top:8px">
+          <textarea rows="3" class="proj-import-text" placeholder="Paste chapter text, or choose .txt/.md files below…" aria-label="Chapter text" style="width:100%;background:var(--inset);border:1px solid var(--line2);border-radius:8px;color:var(--txt);padding:9px"></textarea>
+          <input type="file" class="proj-import-file" accept=".txt,.md,text/plain" multiple style="margin-top:6px;color:var(--dim);font-size:12px">
+          <div class="row" style="margin-top:8px"><button type="button" class="small btn-solid" data-proj-import="${esc(p.id)}">Import chapter(s)</button></div>
+          <p class="dim proj-import-msg"></p>
+          <p class="hint">Files import in order as the next chapters. Pasting imports as one chapter. Nothing is overwritten. To remove a chapter file, use Delete selected in the chapters/ folder below.</p>
+        </div>
         <div class="proj-section-label">Folders</div>
         <div class="proj-dirs">
           ${dirs.map(d => `<div class="proj-dirwrap"><button type="button" class="proj-dir${d.files ? "" : " empty"}" data-proj="${esc(p.id)}" data-dir="${esc(d.name)}">${PROJ_FOLDER_SVG}<span class="proj-dir-name">${esc(d.name)}</span><span class="proj-dir-sub">${d.files.toLocaleString()} file${d.files === 1 ? "" : "s"} · ${fmtBytes(d.size_bytes)}</span></button><button type="button" class="proj-open-btn" data-open-proj="${esc(p.id)}" data-open-path="${esc(d.name)}" title="Open ${esc(d.name)}/ in file manager" aria-label="Open ${esc(d.name)} folder in file manager">${PROJ_OPEN_SVG}</button></div>`).join("") || '<span class="dim">No subfolders yet</span>'}
@@ -1712,6 +1714,36 @@ async function loadProjects() {
     box.querySelectorAll("[data-open-proj]").forEach(btn => {
       btn.onclick = () => openProjectFolder(btn.dataset.openProj, btn.dataset.openPath, btn);
     });
+    box.querySelectorAll("[data-proj-rename]").forEach(btn => btn.onclick = () => {
+      const row = $("proj-rename-" + btn.dataset.projRename);
+      if (!row) return;
+      row.classList.toggle("hidden");
+      const inp = row.querySelector(".proj-rename-input");
+      if (!row.classList.contains("hidden") && inp) { inp.focus(); inp.select(); }
+    });
+    box.querySelectorAll("[data-proj-rename-cancel]").forEach(btn => btn.onclick = () => {
+      $("proj-rename-" + btn.dataset.projRenameCancel)?.classList.add("hidden");
+    });
+    box.querySelectorAll("[data-proj-chapters]").forEach(btn => btn.onclick = () => {
+      $("proj-addch-" + btn.dataset.projChapters)?.classList.toggle("hidden");
+    });
+    box.querySelectorAll("[data-proj-rename-save]").forEach(btn => btn.onclick = () => saveProjectRename(btn.dataset.projRenameSave));
+    box.querySelectorAll(".proj-rename-input").forEach(inp => inp.addEventListener("keydown", e => {
+      const id = inp.closest("[id^='proj-rename-']")?.id.replace("proj-rename-", "");
+      if (e.key === "Enter") saveProjectRename(id);
+      else if (e.key === "Escape") $("proj-rename-" + id)?.classList.add("hidden");
+    }));
+    box.querySelectorAll("[data-proj-delete]").forEach(btn => btn.onclick = () => deleteProject(btn));
+    box.querySelectorAll("[data-proj-import]").forEach(btn => btn.onclick = () => importProjectChapters(btn));
+    box.querySelectorAll(".proj-import-file").forEach(inp => inp.addEventListener("change", () => {
+      const card = inp.closest(".proj-card");
+      const msg = card?.querySelector(".proj-import-msg");
+      const files = [...(inp.files || [])];
+      if (!files.length || !msg) return;
+      msg.textContent = files.length === 1
+        ? "Loaded " + files[0].name + " — press Import chapter(s)."
+        : `${files.length} files selected — press Import chapter(s) to add them in order.`;
+    }));
   } catch (e) {
     box.innerHTML = `<p class="err">Could not load projects: ${esc(e.message || e)}</p>`;
   }
@@ -2045,81 +2077,102 @@ $("jobs-search").addEventListener("input", e => {
   jobsSig = null;
   refreshJobs();
 });
-$("new-novel-btn").onclick = async () => {
-  const title = $("new-novel-title").value.trim();
-  if (!title) { $("novel-msg").textContent = "Type a novel title first."; return; }
-  $("new-novel-btn").disabled = true;
-  try {
-    const r = await api("/api/novels", { method: "POST",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
-    const data = await r.json();
-    $("novel-msg").textContent = `Created "${data.title}" — approve its rights in the Studio tab (Readiness) before rendering.`;
-    $("new-novel-title").value = "";
-    novels = await (await fetch("/api/novels")).json();
-    renderNovelOptions(data.id); fillChapters(data.id);
-  } catch (e) { $("novel-msg").textContent = e.message; }
-  finally { $("new-novel-btn").disabled = false; }
-};
-function hideRenameRow() {
-  $("rename-row")?.classList.add("hidden");
-  $("novel-create-row")?.classList.remove("hidden");
-  $("rename-novel-btn")?.focus();
+// Novel/project management lives in the Projects tab (per-card actions
+// wired in loadProjects); these helpers keep the Create-tab selects in
+// sync after create/rename/delete/import there.
+async function refreshNovelSelects(preferId) {
+  novels = await (await fetch("/api/novels")).json();
+  const chosen = renderNovelOptions(preferId);
+  fillChapters(chosen || "");
+  return chosen;
 }
-$("rename-novel-btn").onclick = () => {
-  const sel = $("novel");
-  if (!sel.value) { $("novel-msg").textContent = "Pick a novel first."; return; }
-  const inp = $("rename-input");
-  inp.value = sel.options[sel.selectedIndex]?.textContent || "";
-  $("novel-create-row").classList.add("hidden");
-  $("rename-row").classList.remove("hidden");
-  inp.focus(); inp.select();
-};
-$("rename-cancel").onclick = hideRenameRow;
-async function saveRename() {
-  const sel = $("novel"), id = sel.value;
-  if (!id) { $("novel-msg").textContent = "Pick a novel first."; return; }
-  const title = $("rename-input").value.trim();
+async function saveProjectRename(id) {
+  const row = $("proj-rename-" + id);
+  const title = (row?.querySelector(".proj-rename-input")?.value || "").trim();
+  if (!title) { toast("Type a title first.", "err"); return; }
   try {
     const r = await api(`/api/novels/${encodeURIComponent(id)}/rename`, { method: "POST",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
     const data = await r.json().catch(() => ({}));
     const newTitle = data.title || title;
-    if (sel.selectedIndex >= 0) sel.options[sel.selectedIndex].textContent = newTitle;
-    const entry = novels.find(n => n.id === id); if (entry) entry.title = newTitle;
-    hideRenameRow();
-    $("novel-msg").textContent = `Renamed to “${newTitle}”.`;
     toast(`Renamed to “${newTitle}”.`, "ok");
+    await loadProjects();
+    await refreshNovelSelects(id);
   } catch (e) { toast(e.message, "err"); }
 }
-$("rename-save").onclick = saveRename;
-$("rename-input").addEventListener("keydown", e => {
-  if (e.key === "Enter") saveRename();
-  else if (e.key === "Escape") hideRenameRow();
-});
-$("delete-novel-btn").onclick = async () => {
-  const btn = $("delete-novel-btn"), sel = $("novel"), msg = $("novel-msg");
-  const id = sel.value;
-  if (!id) { msg.textContent = "Pick a novel first."; return; }
-  const title = sel.options[sel.selectedIndex]?.textContent || id;
+async function deleteProject(btn) {
+  const id = btn.dataset.projDelete;
+  const card = btn.closest(".proj-card");
+  const title = card?.querySelector(".proj-title")?.textContent || id;
+  const msg = $("proj-msg");
   if (!btn.dataset.armed) {
     btn.dataset.armed = "1";
     btn.textContent = `Confirm delete “${title}”?`;
-    msg.textContent = "This permanently deletes the novel folder (chapters, scenes, stills, voice, videos). Click the button again within 5 seconds to confirm.";
-    setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = "Delete novel"; } }, 5000);
+    if (msg) msg.textContent = "This permanently deletes the novel folder (chapters, scenes, stills, voice, videos). Click Delete again within 5 seconds to confirm.";
+    setTimeout(() => { if (btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = "Delete"; } }, 5000);
     return;
   }
   btn.disabled = true;
   try {
     await api(`/api/novels/${encodeURIComponent(id)}`, { method: "DELETE" });
-    delete btn.dataset.armed; btn.textContent = "Delete novel";
-    msg.textContent = `Deleted “${title}”.`;
     toast(`Deleted “${title}”.`, "ok");
-    novels = await (await fetch("/api/novels")).json();
-    const chosen = renderNovelOptions();
-    if (chosen) fillChapters(chosen);
-    else { fillChapters(""); msg.textContent = "No novels left — create one above."; }
-  } catch (e) { msg.textContent = e.message; toast("Delete failed: " + e.message, "err"); }
+    if (msg) msg.textContent = `Deleted “${title}”.`;
+    await loadProjects();
+    await refreshNovelSelects();
+  } catch (e) { toast("Delete failed: " + e.message, "err"); }
   finally { btn.disabled = false; }
+}
+async function importProjectChapters(btn) {
+  const novelId = btn.dataset.projImport;
+  const card = btn.closest(".proj-card");
+  const msg = card?.querySelector(".proj-import-msg");
+  const fileInp = card?.querySelector(".proj-import-file");
+  const textInp = card?.querySelector(".proj-import-text");
+  const files = [...(fileInp?.files || [])];
+  try {
+    const payloads = [];
+    if (files.length) {
+      for (const f of files) payloads.push({ text: await f.text(), filename: f.name });
+    } else if (textInp?.value.trim()) {
+      payloads.push({ text: textInp.value, filename: null });
+    } else {
+      if (msg) msg.textContent = "Paste chapter text or choose .txt/.md file(s) first.";
+      return;
+    }
+    btn.disabled = true;
+    const done = [];
+    for (const p of payloads) {
+      const r = await api(`/api/novels/${encodeURIComponent(novelId)}/chapters/import`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
+      done.push((await r.json()).chapter);
+    }
+    const text = `Imported chapter${done.length > 1 ? "s" : ""} ${done.join(", ")}.`;
+    if (msg) msg.textContent = text;
+    toast(text, "ok");
+    await loadProjects();
+    const chosen = await refreshNovelSelects(novelId);
+    if (chosen === novelId) {
+      $("chapter").value = String(done[done.length - 1]);
+      refreshStoryboard();
+    }
+  } catch (e) { if (msg) msg.textContent = e.message; toast("Import failed: " + e.message, "err"); }
+  finally { btn.disabled = false; }
+}
+$("proj-new-btn").onclick = async () => {
+  const title = $("proj-new-title").value.trim();
+  const msg = $("proj-msg");
+  if (!title) { msg.textContent = "Type a novel title first."; return; }
+  $("proj-new-btn").disabled = true;
+  try {
+    const r = await api("/api/novels", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }) });
+    const data = await r.json();
+    msg.textContent = `Created "${data.title}" — approve its rights in the Studio tab (Readiness) before rendering.`;
+    $("proj-new-title").value = "";
+    await loadProjects();
+    await refreshNovelSelects(data.id);
+  } catch (e) { msg.textContent = e.message; }
+  finally { $("proj-new-btn").disabled = false; }
 };
 $("su-resolve").onclick = async () => {
   $("su-msg").textContent = "";
@@ -3056,46 +3109,8 @@ if ($("clone-save")) $("clone-save").onclick = async () => {
 };
 loadCloneTemplates();
 
-// Chapter import (native), rights approval, publishing, voice change, update check.
-$("import-file").addEventListener("change", e => {
-  const files = [...(e.target.files || [])];
-  if (!files.length) return;
-  $("import-msg").textContent = files.length === 1
-    ? "Loaded " + files[0].name + " — press Import chapter(s)."
-    : `${files.length} files selected — press Import chapter(s) to add them in order.`;
-});
-$("import-btn").onclick = async () => {
-  const msg = $("import-msg");
-  const novelId = $("novel").value;
-  if (!novelId) { msg.textContent = "Pick a novel first."; return; }
-  const files = [...($("import-file").files || [])];
-  const payloads = [];
-  try {
-    if (files.length) {
-      for (const f of files) payloads.push({ text: await f.text(), filename: f.name });
-    } else if ($("import-text").value.trim()) {
-      payloads.push({ text: $("import-text").value, filename: null });
-    } else {
-      msg.textContent = "Paste chapter text or choose .txt/.md file(s) first.";
-      return;
-    }
-    $("import-btn").disabled = true;
-    const done = [];
-    for (const p of payloads) {
-      const r = await api(`/api/novels/${encodeURIComponent(novelId)}/chapters/import`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
-      done.push((await r.json()).chapter);
-    }
-    msg.textContent = `Imported chapter${done.length > 1 ? "s" : ""} ${done.join(", ")}.`;
-    toast(`Imported chapter${done.length > 1 ? "s" : ""} ${done.join(", ")}.`, "ok");
-    $("import-text").value = ""; $("import-file").value = "";
-    novels = await (await fetch("/api/novels")).json();
-    fillChapters(novelId);
-    $("chapter").value = String(done[done.length - 1]);
-    refreshStoryboard();
-  } catch (e) { msg.textContent = e.message; toast("Import failed: " + e.message, "err"); }
-  finally { $("import-btn").disabled = false; }
-};
+// Rights approval, publishing, voice change, update check.
+// (Chapter import lives in the Projects tab now.)
 $("approve-rights-btn").onclick = async () => {
   const msg = $("novel-msg"); msg.textContent = "";
   try {
