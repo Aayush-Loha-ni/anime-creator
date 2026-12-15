@@ -335,22 +335,40 @@ def _novel_data_bytes(novel, root):
     return _dir_bytes(nroot)
 
 
+def _novel_parts(novel, root):
+    """Per-folder breakdown of one novel's data (images/videos/voice
+    itemised, everything else as "other")."""
+    nroot = Path(novel.root)
+    parts = {"images": _dir_bytes(novel.images_dir()),
+             "videos": _dir_bytes(novel.videos_dir()),
+             "voice": _dir_bytes(novel.voice_dir()),
+             "dataset": _dir_bytes(nroot / "dataset")}
+    total = _novel_data_bytes(novel, root)
+    parts["other"] = max(0, total - sum(parts.values()))
+    return total, parts
+
+
 def overview(root, novels):
     """Where the space goes: app files vs project data, per novel."""
     root = Path(root) if root is not None else HERE.parent
     skip = [root / "novels"]
     entries, data_total = [], 0
     for novel in novels:
-        b = _novel_data_bytes(novel, root)
+        b, parts = _novel_parts(novel, root)
         data_total += b
         entries.append({
             "id": getattr(novel, "id", None) or Path(novel.root).name,
             "title": getattr(novel, "title", "") or Path(novel.root).name,
-            "bytes": b})
+            "bytes": b, "parts": parts})
         if _is_legacy(novel, root):
             skip += [Path(novel.root) / sub for sub in _DATA_SUBDIRS]
+    try:
+        du = shutil.disk_usage(root)
+        disk = {"total": du.total, "free": du.free}
+    except Exception:
+        disk = None
     return {"app_bytes": _dir_bytes(root, skip=skip),
-            "data_bytes": data_total, "novels": entries}
+            "data_bytes": data_total, "novels": entries, "disk": disk}
 
 
 def reset_all(root, novels, jobs_db=None, logs_dir=None, kits_dir=None):

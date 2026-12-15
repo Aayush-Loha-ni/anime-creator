@@ -157,6 +157,17 @@ class CleanupUnitTests(unittest.TestCase):
             cleanup_mod.folders_for(self.root, [self.novel], "bogus",
                                     **self._kw())
 
+    def test_overview_parts_and_disk(self):
+        ov = cleanup_mod.overview(self.root, [self.novel])
+        parts = ov["novels"][0]["parts"]
+        self.assertGreater(parts["images"], 0)
+        self.assertIn("dataset", parts)
+        self.assertIn("other", parts)
+        self.assertTrue(ov["disk"] and ov["disk"]["total"] > 0)
+        self.assertLessEqual(
+            parts["images"] + parts["videos"] + parts["voice"]
+            + parts["other"], ov["novels"][0]["bytes"] + 1)
+
     def test_overview_app_vs_data(self):
         _write(self.root / "anime_app" / "server.py", b"s" * 100)
         ov = cleanup_mod.overview(self.root, [self.novel])

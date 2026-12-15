@@ -285,6 +285,15 @@
   .cleanup-table th.num { text-align:right; }
   .cleanup-table .cleanup-open-cell { text-align:right; white-space:nowrap; }
   .cleanup-table tr.cleanup-empty { opacity:.55; }
+  .storage-total { font-size:20px; font-weight:600; margin-top:8px; }
+  .storage-bar { display:flex; height:9px; background:var(--inset); border:1px solid var(--line); border-radius:99px; overflow:hidden; margin-top:8px; }
+  .storage-bar > span { display:block; height:100%; }
+  .storage-main { height:13px; }
+  .storage-legend { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:7px; font-size:12px; }
+  .storage-legend i { display:inline-block; width:9px; height:9px; border-radius:3px; margin-right:5px; }
+  .storage-row { display:grid; grid-template-columns:minmax(0,1fr) 150px auto; column-gap:12px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); }
+  .storage-row .storage-sub { display:block; font-size:11px; margin-top:1px; }
+  .storage-row .storage-size { font-variant-numeric:tabular-nums; white-space:nowrap; }
   .set-group { margin-top:18px; scroll-margin-top:150px; }
   .step-chip { font-size:11.5px; padding:4px 9px; border-radius:999px; border:1px solid var(--line2); color:var(--muted); white-space:nowrap; flex:none; }
   .step-chip.on { background:var(--acc); border-color:transparent; color:#fff; font-weight:600; }
@@ -2292,12 +2301,12 @@ function updateTtsCurrent(repls) {
   el.textContent = entries.length ? "Pronunciations: " + entries.map(([k, v]) => `${k} → ${v}`).join(", ") : "Pronunciations: none set";
 }
 function cleanupGroupHtml() {
-  // Storage cleanup lives in the settings groups (next to Audio/Publish)
+  // The Storage group lives in the settings groups (next to Audio/Publish)
   // rather than as static page chrome, so it shares the group nav/search.
-  return `<p class="hint">Free disk space by removing regenerable leftovers (temp renders, superseded stills, old logs…). Nothing is deleted until you scan, choose what to remove, and confirm. "Open folder" opens Explorer at the files so you can delete manually — rescan afterwards to refresh sizes.</p>` +
-    `<p id="cleanup-overview" class="dim" style="margin-top:6px">Run a scan to see how much space the app itself and your project data take.</p>` +
-    `<div class="row" style="align-items:center"><button id="cleanup-scan" class="small">Scan for cleanable space</button><span id="cleanup-note" class="dim" role="status"></span></div>` +
-    `<div id="cleanup-results"></div>` +
+  return `<p class="hint">See what's using space on this drive, then clean up what's safe to remove. Nothing is deleted until you scan, choose what to remove, and confirm. "Open folder" opens Explorer at the files so you can delete manually — rescan afterwards to refresh sizes.</p>` +
+    `<div id="cleanup-overview"><p class="dim" style="margin-top:6px">Run a scan to see how much space the app itself and your projects take.</p></div>` +
+    `<div class="row" style="margin-top:10px;align-items:center"><button id="cleanup-scan" class="small">Scan for cleanable space</button><span id="cleanup-note" class="dim" role="status"></span></div>` +
+    `<h4 style="margin:14px 0 2px">Clean up files</h4><div id="cleanup-results"></div>` +
     `<div class="row" style="margin-top:8px;align-items:center"><button id="cleanup-run" class="small btn-solid hidden">Clean selected…</button><span id="cleanup-total" class="dim"></span></div>` +
     `<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px"><h4 style="margin:0 0 4px;color:var(--bad)">Remove all project data</h4>` +
     `<p class="hint">Deletes every novel/project, the job history, logs and kits — leaving only the app itself and your settings (models, voices, API keys). This cannot be undone.</p>` +
@@ -2319,14 +2328,14 @@ function renderSettings(schema, values) {
   // Storage cleanup is an action panel, not schema fields: inject it as
   // a synthetic empty group right after Publish (else Audio) so it sits
   // with the other housekeeping settings and gets a nav chip for free.
-  if (!groups.has("Storage cleanup")) {
+  if (!groups.has("Storage")) {
     const anchor = groups.has("Publish") ? "Publish" : (groups.has("Audio") ? "Audio" : null);
     const ordered = new Map();
     for (const [g, specs] of groups) {
       ordered.set(g, specs);
-      if (g === anchor) ordered.set("Storage cleanup", []);
+      if (g === anchor) ordered.set("Storage", []);
     }
-    if (!ordered.has("Storage cleanup")) ordered.set("Storage cleanup", []);
+    if (!ordered.has("Storage")) ordered.set("Storage", []);
     groups.clear();
     for (const [g, specs] of ordered) groups.set(g, specs);
   }
@@ -2340,7 +2349,7 @@ function renderSettings(schema, values) {
   }
   for (const [group, specs] of groups) {
     html += `<div class="set-group" data-group="${esc(group)}"><h3 style="margin:0 0 6px">${esc(group)}${group === "Expert" ? " settings" : ""}</h3>`;
-    if (group === "Storage cleanup") { html += cleanupGroupHtml() + `</div>`; continue; }
+    if (group === "Storage") { html += cleanupGroupHtml() + `</div>`; continue; }
     for (const spec of specs) {
       const key = spec.key, val = values ? values[key] : undefined, label = esc(spec.label || key);
       const hint = spec.hint ? ` <span class="hint">${esc(spec.hint)}</span>` : "";
@@ -3409,8 +3418,19 @@ document.addEventListener("visibilitychange", () => {
       note.textContent = `Found ${fmtBytes(data.total_bytes || 0)} cleanable. Review, then clean.`;
       const ovEl = $("cleanup-overview");
       if (ovEl && data.overview) {
-        const perNovel = (data.overview.novels || []).map(n => `${esc(n.title)} ${fmtBytes(n.bytes)}`).join(" · ");
-        ovEl.innerHTML = `App itself: <b>${fmtBytes(data.overview.app_bytes)}</b> · Project data: <b>${fmtBytes(data.overview.data_bytes)}</b>${perNovel ? `<br>${perNovel}` : ""}`;
+        const ov = data.overview, accounted = ov.app_bytes + ov.data_bytes;
+        const pct = n => accounted ? (100 * n / accounted).toFixed(1) : "0";
+        const cleanable = cleanupCats.filter(c => c.bytes).reduce((a, c) => a + c.bytes, 0);
+        const rows = (ov.novels || []).map(n => {
+          const p = n.parts || {};
+          const sub = `images ${fmtBytes(p.images || 0)} · videos ${fmtBytes(p.videos || 0)} · voice ${fmtBytes(p.voice || 0)} · dataset ${fmtBytes(p.dataset || 0)} · other ${fmtBytes(p.other || 0)}`;
+          return `<div class="storage-row"><span>${esc(n.title)}<span class="dim storage-sub">${sub}</span></span><span class="storage-bar"><span style="width:${pct(n.bytes)}%;background:var(--acc2)"></span></span><span class="storage-size">${fmtBytes(n.bytes)}</span></div>`;
+        }).join("");
+        ovEl.innerHTML =
+          `<div class="storage-total">${fmtBytes(accounted)} <span class="dim" style="font-size:13px;font-weight:400">used by Anime Creator${ov.disk ? ` · ${fmtBytes(ov.disk.free)} free on this drive` : ""}</span></div>` +
+          `<div class="storage-bar storage-main"><span style="width:${pct(ov.app_bytes)}%;background:var(--acc)" title="App itself"></span><span style="width:${pct(ov.data_bytes)}%;background:var(--acc2)" title="Project data"></span></div>` +
+          `<div class="storage-legend"><span><i style="background:var(--acc)"></i>App itself ${fmtBytes(ov.app_bytes)}</span><span><i style="background:var(--acc2)"></i>Project data ${fmtBytes(ov.data_bytes)}</span>${cleanable ? `<span>Cleanable now ${fmtBytes(cleanable)}</span>` : ""}</div>` +
+          (rows ? `<h4 style="margin:12px 0 2px">Projects</h4>${rows}` : "");
       }
     } catch (e) { note.textContent = "Scan failed: " + e.message; }
   }
