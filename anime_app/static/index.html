@@ -275,11 +275,16 @@
   .set-row label { width:250px; flex:none; margin:0; }
   .set-row .hint { margin:0; }
   .set-row select, .set-row input[type=text], .set-row input[type=number] { width:280px; max-width:100%; flex:none; }
-  .cleanup-row { display:grid; grid-template-columns:22px minmax(0,1fr) auto; column-gap:10px; align-items:start; padding:7px 0; border-bottom:1px solid var(--line); margin:0; }
-  .cleanup-row input[type=checkbox] { width:auto; margin-top:3px; }
-  .cleanup-row .cleanup-desc { min-width:0; }
-  .cleanup-row .cleanup-size { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .cleanup-row .cleanup-open { display:block; margin:4px 0 0 auto; }
+  .cleanup-table { width:100%; border-collapse:collapse; margin-top:8px; }
+  .cleanup-table th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); padding:6px 8px; border-bottom:1px solid var(--line2); }
+  .cleanup-table td { padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .cleanup-table tbody tr:hover { background:var(--inset); }
+  .cleanup-table .cleanup-check-cell { width:26px; text-align:center; }
+  .cleanup-table .cleanup-check-cell input { width:auto; margin-top:3px; }
+  .cleanup-table .num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .cleanup-table th.num { text-align:right; }
+  .cleanup-table .cleanup-open-cell { text-align:right; white-space:nowrap; }
+  .cleanup-table tr.cleanup-empty { opacity:.55; }
   .set-group { margin-top:18px; scroll-margin-top:150px; }
   .step-chip { font-size:11.5px; padding:4px 9px; border-radius:999px; border:1px solid var(--line2); color:var(--muted); white-space:nowrap; flex:none; }
   .step-chip.on { background:var(--acc); border-color:transparent; color:#fff; font-weight:600; }
@@ -3385,12 +3390,16 @@ document.addEventListener("visibilitychange", () => {
       const resp = await api("/api/cleanup/scan");
       const data = await resp.json();
       cleanupCats = data.categories || [];
-      box.innerHTML = cleanupCats.map(c => `
-        <label class="cleanup-row" style="${c.bytes ? "" : "opacity:.55"}">
-          <input type="checkbox" class="cleanup-check" data-cat="${esc(c.id)}" ${c.default && c.bytes ? "checked" : ""} ${c.bytes ? "" : "disabled"}>
-          <span class="cleanup-desc"><b>${esc(c.label)}</b>${c.warning ? ' <span class="dim">(careful)</span>' : ""} — ${esc(c.detail)}</span>
-          <span class="cleanup-size dim">${c.count ? `${c.count} file${c.count === 1 ? "" : "s"} · ${fmtBytes(c.bytes)}` : "nothing to clean"}${c.folders && c.folders.length ? `<button type="button" class="small btn-ghost cleanup-open" data-open-cat="${esc(c.id)}" title="Open in Explorer: ${esc(c.folders.join("; "))}">${c.folders.length > 1 ? `Open folders (${c.folders.length})` : "Open folder"}</button>` : ""}</span>
-        </label>`).join("") || '<p class="dim">Nothing cleanable found.</p>';
+      box.innerHTML = cleanupCats.length ? `<table class="cleanup-table"><thead><tr>
+          <th></th><th>Category</th><th class="num">Files</th><th class="num">Size</th><th></th>
+        </tr></thead><tbody>${cleanupCats.map(c => `
+          <tr class="${c.bytes ? "" : "cleanup-empty"}">
+            <td class="cleanup-check-cell"><input type="checkbox" class="cleanup-check" data-cat="${esc(c.id)}" aria-label="Clean ${esc(c.label)}" ${c.default && c.bytes ? "checked" : ""} ${c.bytes ? "" : "disabled"}></td>
+            <td><b>${esc(c.label)}</b>${c.warning ? ' <span class="dim">(careful)</span>' : ""} <span class="dim">— ${esc(c.detail)}</span></td>
+            <td class="num">${c.count || "—"}</td>
+            <td class="num">${c.bytes ? fmtBytes(c.bytes) : "—"}</td>
+            <td class="cleanup-open-cell">${c.folders && c.folders.length ? `<button type="button" class="small btn-ghost" data-open-cat="${esc(c.id)}" title="Open in Explorer: ${esc(c.folders.join("; "))}">${c.folders.length > 1 ? `Open folders (${c.folders.length})` : "Open folder"}</button>` : ""}</td>
+          </tr>`).join("")}</tbody></table>` : '<p class="dim">Nothing cleanable found.</p>';
       box.querySelectorAll(".cleanup-check").forEach(ch => ch.addEventListener("change", cleanupRefreshTotal));
       cleanupRefreshTotal();
       note.textContent = `Found ${fmtBytes(data.total_bytes || 0)} cleanable. Review, then clean.`;
