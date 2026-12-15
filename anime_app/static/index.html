@@ -647,17 +647,6 @@
         <span id="upd-status" class="dim"></span>
       </div>
       <p class="hint">Checks the latest GitHub release. Installing downloads the hash-verified Setup.exe, closes the app, installs, and reopens it. In dev trees, update via git pull instead.</p>
-      <h3 style="margin-top:14px">Storage cleanup</h3>
-      <p class="hint">Free disk space by removing regenerable leftovers (temp renders, superseded stills, old logs…). Nothing is deleted until you scan, choose what to remove, and confirm.</p>
-      <div class="row" style="align-items:center">
-        <button id="cleanup-scan" class="small">Scan for cleanable space</button>
-        <span id="cleanup-note" class="dim" role="status"></span>
-      </div>
-      <div id="cleanup-results"></div>
-      <div class="row" style="margin-top:8px;align-items:center">
-        <button id="cleanup-run" class="small btn-solid hidden">Clean selected…</button>
-        <span id="cleanup-total" class="dim"></span>
-      </div>
       <div id="settings-form"><p class="dim">Loading settings…</p></div>
       <details style="margin-top:14px">
         <summary>Per-character voice speed &amp; pronunciations</summary>
@@ -2239,6 +2228,14 @@ function updateTtsCurrent(repls) {
   const entries = repls && typeof repls === "object" ? Object.entries(repls) : [];
   el.textContent = entries.length ? "Pronunciations: " + entries.map(([k, v]) => `${k} → ${v}`).join(", ") : "Pronunciations: none set";
 }
+function cleanupGroupHtml() {
+  // Storage cleanup lives in the settings groups (next to Audio/Publish)
+  // rather than as static page chrome, so it shares the group nav/search.
+  return `<p class="hint">Free disk space by removing regenerable leftovers (temp renders, superseded stills, old logs…). Nothing is deleted until you scan, choose what to remove, and confirm.</p>` +
+    `<div class="row" style="align-items:center"><button id="cleanup-scan" class="small">Scan for cleanable space</button><span id="cleanup-note" class="dim" role="status"></span></div>` +
+    `<div id="cleanup-results"></div>` +
+    `<div class="row" style="margin-top:8px;align-items:center"><button id="cleanup-run" class="small btn-solid hidden">Clean selected…</button><span id="cleanup-total" class="dim"></span></div>`;
+}
 function renderSettings(schema, values) {
   const form = $("settings-form"); if (!form) return;
   const groups = new Map(), expert = [];
@@ -2252,6 +2249,20 @@ function renderSettings(schema, values) {
     }
   }
   if (expert.length) groups.set("Expert", expert);
+  // Storage cleanup is an action panel, not schema fields: inject it as
+  // a synthetic empty group right after Publish (else Audio) so it sits
+  // with the other housekeeping settings and gets a nav chip for free.
+  if (!groups.has("Storage cleanup")) {
+    const anchor = groups.has("Publish") ? "Publish" : (groups.has("Audio") ? "Audio" : null);
+    const ordered = new Map();
+    for (const [g, specs] of groups) {
+      ordered.set(g, specs);
+      if (g === anchor) ordered.set("Storage cleanup", []);
+    }
+    if (!ordered.has("Storage cleanup")) ordered.set("Storage cleanup", []);
+    groups.clear();
+    for (const [g, specs] of ordered) groups.set(g, specs);
+  }
   const opts = (pairs, cur) => pairs.map(([v, l]) => `<option value="${esc(v)}"${String(cur) === String(v) ? " selected" : ""}>${esc(l)}</option>`).join("");
   let html = "";
   if (groups.size) {
@@ -2262,6 +2273,7 @@ function renderSettings(schema, values) {
   }
   for (const [group, specs] of groups) {
     html += `<div class="set-group" data-group="${esc(group)}"><h3 style="margin:0 0 6px">${esc(group)}${group === "Expert" ? " settings" : ""}</h3>`;
+    if (group === "Storage cleanup") { html += cleanupGroupHtml() + `</div>`; continue; }
     for (const spec of specs) {
       const key = spec.key, val = values ? values[key] : undefined, label = esc(spec.label || key);
       const hint = spec.hint ? ` <span class="hint">${esc(spec.hint)}</span>` : "";
@@ -3387,8 +3399,12 @@ document.addEventListener("visibilitychange", () => {
     } catch (e) { note.textContent = "Cleanup failed: " + e.message; toast("Cleanup failed: " + e.message, "err"); }
     btn.disabled = false;
   }
-  $("cleanup-scan")?.addEventListener("click", cleanupScan);
-  $("cleanup-run")?.addEventListener("click", cleanupRun);
+  // The cleanup buttons are rendered by renderSettings (dynamic), so
+  // delegate clicks instead of binding elements that may not exist yet.
+  document.addEventListener("click", e => {
+    if (e.target.id === "cleanup-scan") cleanupScan();
+    else if (e.target.id === "cleanup-run") cleanupRun();
+  });
   const jobs = await refreshJobs();
   setInterval(() => { if (document.hidden) return; refreshJobs(); refreshOutputs(); }, 15000);
   attachActiveJob(jobs);  // resume showing a render already in progress
