@@ -26,7 +26,8 @@ from urllib.parse import parse_qs, urlparse
 __all__ = [
     "validate_video_url", "validate_youtube_url", "parse_vtt", "segment_scenes",
     "build_template", "analyze", "save_template", "load_template",
-    "list_templates", "slugify",
+    "list_templates", "slugify", "get_default_template_name",
+    "set_default_template",
 ]
 
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,20}$")
@@ -804,13 +805,13 @@ def analyze(url, include_frames=False, runner=None, workdir=None):
                      "--write-subs", "--sub-format", "vtt/best",
                      "--sub-langs", "en.*", "-o", str(tmp / "%(id)s.%(ext)s"),
                      normalized]
-        if _is_tiktok:
-            # Best-effort: a nonzero subs exit (rate-limit, 403) must not
-            # defeat the no-captions degradation below — frames don't
-            # need subs. YouTube keeps the hard error (pacing source).
-            _run_best_effort(runner, _subs_cmd, timeout=120)
-        else:
-            _run_or_raise(runner, _subs_cmd, "captions")
+        # Best-effort for every host: a captions-step failure (rate-limit,
+        # 403, missing track) degrades to a frames/metadata-only template
+        # (scenes=0) instead of failing the whole analysis -- metadata
+        # has already landed and still describes the style. (Was a hard
+        # error for YouTube; caught live: a 429 on captions killed an
+        # otherwise successful metadata fetch.)
+        _run_best_effort(runner, _subs_cmd, timeout=120)
         # Prefer an en-named track for this video id; yt-dlp was asked for
         # en.* only, so any other .vtt it produced is still an en track.
         video_id = "" if _is_tiktok else normalized.rsplit("v=", 1)[-1]
@@ -821,19 +822,13 @@ def analyze(url, include_frames=False, runner=None, workdir=None):
         candidates = en_vtts or all_vtts
         preferred = [p for p in candidates
                      if video_id and p.name.startswith(video_id)]
-        # TikTok videos usually carry no caption track: degrade to a
-        # frames/metadata-only template instead of failing outright.
-        # YouTube keeps the hard "no captions" error (pacing source).
+        # No caption track (common on TikTok, rarer on YouTube): degrade
+        # to a frames/metadata-only template instead of failing outright.
         if not candidates:
-            if not _is_tiktok:
-                raise ValueError(f"no captions found for {normalized}")
             cues = []
         else:
             cues = parse_vtt((preferred or candidates)[0].read_text(
                 encoding="utf-8-sig", errors="replace"))
-            if not cues and not _is_tiktok:
-                raise ValueError(
-                    f"no captions found for {normalized} (empty subtitle track)")
         scenes = segment_scenes(cues)
 
         meta = {
@@ -1043,6 +1038,8 @@ def list_templates(root):
         return []
     out = []
     for path in sorted(dest_dir.glob("*.json"), key=lambda p: p.name):
+        if path.name.startswith("."):
+            continue  # scratch files + the .default marker, not templates
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
@@ -1054,3 +1051,44 @@ def list_templates(root):
         title = str(source.get("title") or data.get("title") or name)
         out.append({"name": name, "title": title, "path": f"templates/{path.name}"})
     return out
+
+
+def _default_path(root):
+    return _root(root) / "templates" / ".default.json"
+
+
+def get_default_template_name(root):
+    """Name of the template applied to every following render, or ''."""
+    try:
+        data = json.loads(_default_path(root).read_text(encoding="utf-8-sig"))
+    except Exception:
+        return ""
+    name = data.get("name") if isinstance(data, dict) else None
+    return name if isinstance(name, str) and name else ""
+
+
+def set_default_template(root, name):
+    """Persist (or clear with name=None/'') the default template.
+
+    Validates the template exists first, so a stale default can never
+    point at a deleted file. Returns {"name": cleaned-or-""}.
+    """
+    dest_dir = _root(root) / "templates"
+    path = _default_path(root)
+    if not name:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {"name": ""}
+    cleaned = _safe_template_name(name)
+    load_template(root, cleaned)  # raises FileNotFoundError/ValueError
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    tmp_file = dest_dir / f".default.json.{uuid.uuid4().hex}.tmp"
+    tmp_file.write_text(json.dumps({"name": cleaned}) + "\n", encoding="utf-8")
+    try:
+        tmp_file.replace(path)
+    except OSError:
+        tmp_file.unlink(missing_ok=True)
+        raise
+    return {"name": cleaned}

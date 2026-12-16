@@ -511,7 +511,7 @@
     </section>
     <section class="panel" id="panel-clone">
       <h2>Clone a style</h2>
-      <p class="hint">Analyze a YouTube or TikTok video to copy its animation style, video style (aspect, fps, color, shots) and caption style as a reusable template. TikTok links work too (no captions needed — frames are sampled across the video). Frames are sampled and classified — this can take several minutes.</p>
+      <p class="hint">Analyze a YouTube or TikTok video to copy its animation style, video style (aspect, fps, color, shots) and caption style as a reusable template. TikTok links work too (no captions needed — frames are sampled across the video). Frames are sampled and classified — this can take several minutes. A saved template is remembered and used for every following render until you pick a different one (or — none —).</p>
       <label for="clone-template-select">Saved template</label>
       <select id="clone-template-select"><option value="">— none —</option></select>
       <label for="clone-url">YouTube or TikTok video</label>
@@ -1994,7 +1994,7 @@ function watchJob(id, note, auto) {
   };
   tick(); pollTimer = setInterval(tick, 3000);
 }
-let cloneSettings = {}, cloneName = "", cloneTemplate = null;
+let cloneSettings = {}, cloneName = "", cloneTemplate = null, cloneDefaultName = "";
 function collectOverrides() {
   const o = { ...(cloneSettings || {}) };
   if ($("ov-subtitles").value === "0") o.subtitles = false;
@@ -3057,7 +3057,9 @@ $("preset").onchange = e => {
 // its settings seed every render until cleared (explicit UI overrides win).
 function updateCloneActive() {
   const el = $("clone-active"); if (!el) return;
-  el.textContent = cloneName ? `Style template: ${cloneName}` : "";
+  el.textContent = cloneName
+    ? `Style template: ${cloneName}${cloneName === cloneDefaultName ? " — used for all following videos" : ""}`
+    : "";
   el.classList.toggle("hidden", !cloneName);
 }
 function applyCloneTemplate(t, name) {
@@ -3065,6 +3067,29 @@ function applyCloneTemplate(t, name) {
   cloneName = (t && t.name) || name || "";
   cloneSettings = (t && t.settings) || {};
   updateCloneActive();
+}
+async function setCloneDefault(name) {
+  try {
+    const r = await api("/api/clone/default", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: name || null }) });
+    const d = await r.json().catch(() => ({}));
+    cloneDefaultName = d.name || "";
+  } catch (e) { toast("Could not save the default template: " + e.message, "err"); }
+  updateCloneActive();
+}
+async function loadCloneDefault() {
+  try {
+    const r = await fetch("/api/clone/default");
+    if (!r.ok) return;
+    const d = await r.json();
+    cloneDefaultName = d.name || "";
+    if (d.template) {
+      applyCloneTemplate(d.template, d.name);
+      const sel = $("clone-template-select");
+      if (sel && [...sel.options].some(o => o.value === d.name)) sel.value = d.name;
+    }
+  } catch (e) {}
 }
 async function loadCloneTemplates(preselect) {
   const sel = $("clone-template-select"); if (!sel) return;
@@ -3081,12 +3106,13 @@ async function loadCloneTemplates(preselect) {
 }
 if ($("clone-template-select")) $("clone-template-select").onchange = async e => {
   const name = e.target.value;
-  if (!name) { cloneName = ""; cloneSettings = {}; updateCloneActive(); return; }
+  if (!name) { cloneName = ""; cloneSettings = {}; cloneTemplate = null; updateCloneActive(); setCloneDefault(""); return; }
   try {
     const r = await fetch(`/api/clone/templates/${encodeURIComponent(name)}`);
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     applyCloneTemplate(await r.json(), name);
-    toast(`Style template “${cloneName}” active.`);
+    await setCloneDefault(name);
+    toast(`Style template “${cloneName}” active — used for all following videos.`);
   } catch (err) { toast("Could not load template: " + err.message, "err"); }
 };
 if ($("clone-analyze")) $("clone-analyze").onclick = async () => {
@@ -3139,13 +3165,14 @@ if ($("clone-save")) $("clone-save").onclick = async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ template: cloneTemplate }) });
     const d = await r.json().catch(() => ({}));
-    toast(`Template saved${d.name ? ": " + d.name : ""}.`, "ok");
     await loadCloneTemplates(d.name || cloneTemplate.name);
     applyCloneTemplate(cloneTemplate, d.name);
+    await setCloneDefault(d.name || cloneTemplate.name);
+    toast(`Template saved${d.name ? ": " + d.name : ""} — set as default for all following videos.`, "ok");
   } catch (e) { toast("Save template failed: " + e.message, "err"); }
   finally { btn.disabled = false; }
 };
-loadCloneTemplates();
+loadCloneTemplates().then(() => loadCloneDefault());
 
 // Rights approval, publishing, voice change, update check.
 // (Chapter import lives in the Projects tab now.)

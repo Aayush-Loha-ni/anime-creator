@@ -399,6 +399,10 @@ class CloneSaveReq(BaseModel):
     template: dict
 
 
+class CloneDefaultReq(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+
+
 def _clone_module():
     """Lazy clone import (anime_app/clone.py may land separately); a
     missing/broken module is a clear 503, never an import-time crash."""
@@ -2459,6 +2463,28 @@ def create_app(store=None, root=None, kit_dir=None, service_starter=None,
         if tpl is None:
             raise HTTPException(404, f"unknown template: {name}")
         return tpl
+
+    @app.get("/api/clone/default")
+    def clone_default_get():
+        """The template applied to every following render (persisted
+        across restarts until changed or removed), plus its body."""
+        clone_mod = _clone_module()
+        name = clone_mod.get_default_template_name(root)
+        tpl = None
+        if name:
+            try:
+                tpl = clone_mod.load_template(root, name)
+            except Exception:
+                tpl = None
+        return {"name": name, "template": tpl}
+
+    @app.post("/api/clone/default")
+    def clone_default_set(req: CloneDefaultReq):
+        clone_mod = _clone_module()
+        try:
+            return clone_mod.set_default_template(root, req.name or "")
+        except (ValueError, FileNotFoundError) as e:
+            raise HTTPException(400, str(e))
 
     # Voice-change endpoints (prep/install/status) live in voice.py.
     voice_mod.register(app, root=root if root else str(HERE.parent))

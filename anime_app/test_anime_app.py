@@ -4300,6 +4300,32 @@ class CloneTimingsEagerStartTests(AnimeAppCase):
             self.assertEqual(
                 client.get("/api/clone/templates/missing").status_code, 404)
 
+    def test_clone_default_get_set_clear(self):
+        fake = self._fake_clone()
+        fake.get_default_template_name.return_value = "x"
+        fake.set_default_template.return_value = {"name": "x"}
+        with mock.patch.dict(sys.modules, {"clone": fake}), \
+                self._client(_FakeStore()) as client:
+            r = client.get("/api/clone/default")
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["name"], "x")
+            self.assertEqual(r.json()["template"], {"name": "x", "style": {}})
+            fake.get_default_template_name.assert_called_with(self.root)
+            fake.load_template.assert_called_with(self.root, "x")
+
+            r = client.post("/api/clone/default", json={"name": "x"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json(), {"name": "x"})
+            fake.set_default_template.assert_called_with(self.root, "x")
+
+            r = client.post("/api/clone/default", json={"name": None})
+            self.assertEqual(r.status_code, 200, r.text)
+            fake.set_default_template.assert_called_with(self.root, "")
+
+            fake.set_default_template.side_effect = FileNotFoundError("nope")
+            r = client.post("/api/clone/default", json={"name": "ghost"})
+            self.assertEqual(r.status_code, 400)
+
     def test_clone_template_traversal_rejected(self):
         fake = self._fake_clone()
         with mock.patch.dict(sys.modules, {"clone": fake}), \

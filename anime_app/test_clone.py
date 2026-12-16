@@ -496,12 +496,39 @@ class AnalyzeTests(unittest.TestCase):
         self.assertTrue(dl, runner.calls)
         self.assertEqual(dl[0][dl[0].index("--max-filesize") + 1], "800M")
 
-    def test_no_captions_file_is_value_error(self):
+    def test_no_captions_file_degrades_not_raises(self):
+        # YouTube without a caption track degrades to a metadata-only
+        # template (scenes=0) like TikTok -- caught live when a 429 on
+        # the captions step killed an otherwise successful analysis.
         with tempfile.TemporaryDirectory() as td:
-            with self.assertRaises(ValueError) as cm:
-                clone.analyze(WATCH, runner=make_analyze_runner("no_captions"),
-                              workdir=str(Path(td) / "work"))
-        self.assertIn("no captions", str(cm.exception))
+            tpl = clone.analyze(WATCH, runner=make_analyze_runner("no_captions"),
+                                workdir=str(Path(td) / "work"))
+        self.assertEqual(tpl["pacing"]["scenes"], 0)
+        self.assertEqual(tpl["source"]["duration_s"], 16)
+
+    def test_youtube_subs_step_failure_degrades_not_raises(self):
+        with tempfile.TemporaryDirectory() as td:
+            tpl = clone.analyze(WATCH, runner=make_analyze_runner("subs_fail"),
+                                workdir=str(Path(td) / "work"))
+        self.assertEqual(tpl["pacing"]["scenes"], 0)
+
+    def test_default_template_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertEqual(clone.get_default_template_name(root), "")
+            clone.save_template(root, {"name": "mine",
+                                       "settings": {"animation_style": "noir"}})
+            self.assertEqual(clone.set_default_template(root, "mine"),
+                             {"name": "mine"})
+            self.assertEqual(clone.get_default_template_name(root), "mine")
+            # The marker must not masquerade as a template in listings.
+            self.assertEqual([t["name"] for t in clone.list_templates(root)],
+                             ["mine"])
+            with self.assertRaises(FileNotFoundError):
+                clone.set_default_template(root, "ghost")
+            self.assertEqual(clone.set_default_template(root, ""),
+                             {"name": ""})
+            self.assertEqual(clone.get_default_template_name(root), "")
 
     def test_runner_failure_is_runtime_error_with_stderr_tail(self):
         with tempfile.TemporaryDirectory() as td:
