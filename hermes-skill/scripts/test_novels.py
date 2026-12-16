@@ -531,6 +531,59 @@ class CharacterCardColdStartTests(unittest.TestCase):
         stage.assert_not_called()
         train.assert_called_once_with("known_guy")
 
+    def test_stale_sheet_regenerates_even_with_staged_images(self):
+        sheets = self.novel.root / "characters" / "sheets"
+        sheets.mkdir(parents=True)
+        (sheets / "known_guy_sheet.png").write_bytes(b"png")
+        (sheets / "known_guy_sheet.hash").write_text("0" * 16 + "\n",
+                                                     encoding="utf-8")
+        ds = self.novel.root / "dataset" / "known_guy_lora"
+        ds.mkdir(parents=True)
+        for i in range(3):
+            (ds / f"known_guy_{i}.png").write_bytes(b"png")
+        tags = {"prompt_tags": "new hair, new coat", "danbooru_tags": ""}
+        with self._context(), \
+                patch.object(ep, "_bible_entry", return_value=tags), \
+                patch.object(ep, "_lora_installed", return_value=False), \
+                patch.object(ep, "_stage_character_card",
+                             return_value=True) as stage, \
+                patch.object(ep, "train_character_lora") as train:
+            with ep._novel_context("alpha"):
+                ep.ensure_cast_loras(["known_guy"])
+        stage.assert_called_once_with("known_guy", force=True)
+        train.assert_called_once_with("known_guy")
+
+    def test_sheet_maintained_when_training_disabled(self):
+        with self._context(), \
+                patch.dict(ep.CONFIG, {"lora_training": {"enabled": False}}), \
+                patch.object(ep, "_lora_installed", return_value=False), \
+                patch.object(ep, "_stage_character_card",
+                             return_value=True) as stage, \
+                patch.object(ep, "train_character_lora") as train:
+            with ep._novel_context("alpha"):
+                ep.ensure_cast_loras(["new_guy"])
+        stage.assert_called_once_with("new_guy")
+        train.assert_not_called()
+
+    def test_sheet_stale_transitions(self):
+        sheets = self.novel.root / "characters" / "sheets"
+        sheets.mkdir(parents=True)
+        tags = {"prompt_tags": "scar, tall", "danbooru_tags": "1boy"}
+        with self._context(), \
+                patch.object(ep, "_bible_entry", return_value=tags):
+            with ep._novel_context("alpha"):
+                # No sheet at all: not stale (cold-start branch owns it).
+                self.assertFalse(ep._sheet_stale("new_guy"))
+                (sheets / "new_guy_sheet.png").write_bytes(b"png")
+                # Sheet without a hash sidecar: stale (pre-hash legacy).
+                self.assertTrue(ep._sheet_stale("new_guy"))
+                (sheets / "new_guy_sheet.hash").write_text(
+                    ep._sheet_tags_hash("new_guy") + "\n", encoding="utf-8")
+                self.assertFalse(ep._sheet_stale("new_guy"))
+                # Bible edit moves the tags: stale again.
+                tags["prompt_tags"] = "scar, taller, older"
+                self.assertTrue(ep._sheet_stale("new_guy"))
+
     def test_an_installed_lora_skips_both(self):
         with self._context(), \
                 patch.object(ep, "_lora_installed", return_value=True), \

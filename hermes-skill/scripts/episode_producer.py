@@ -5585,8 +5585,32 @@ def sheet_seed(char_key):
 
 # ponytail: stays on ComfyUI even for hosted image_provider — sheets are
 # LoRA training images, out of scope for the hosted stills branch.
-def generate_character_sheet(char_key):
-    """6-view character card for one character. Skips if the card exists.
+def _sheet_tags_hash(char_key):
+    """Hash of the bible tags a sheet is built from (staleness check)."""
+    char_data = _bible_entry(char_key) or {}
+    base = ", ".join(t for t in (char_data.get("prompt_tags", ""),
+                                 char_data.get("danbooru_tags", "")) if t).strip()
+    return hashlib.sha256(base.encode("utf-8")).hexdigest()[:16]
+
+
+def _sheet_stale(char_key):
+    """True when a sheet exists but the bible tags moved since it was
+    made (hash sidecar missing or different). A missing sheet is NOT
+    stale -- the cold-start branch in ensure_cast_loras owns that."""
+    sheets = _asset("characters") / "sheets"
+    if not (sheets / f"{char_key}_sheet.png").is_file():
+        return False
+    try:
+        recorded = (sheets / f"{char_key}_sheet.hash").read_text(
+            encoding="utf-8").strip()
+    except OSError:
+        recorded = ""
+    return recorded != _sheet_tags_hash(char_key)
+
+
+def generate_character_sheet(char_key, force=False):
+    """6-view character card for one character. Skips if the card exists,
+    unless force (bible tags changed -- see _sheet_stale).
 
     TRAINING IMAGES, not a render input: the still path never loads this.
     It exists so a character who has never been rendered can still get a
@@ -5598,8 +5622,12 @@ def generate_character_sheet(char_key):
     sheets_dir = _asset("characters") / "sheets"
     sheets_dir.mkdir(parents=True, exist_ok=True)
     out = sheets_dir / f"{char_key}_sheet.png"
-    if out.exists():
+    if out.exists() and not force:
         return out
+    if force:
+        # The cached VLM identity text describes the OLD face -- drop it
+        # so prompts stop quoting stale words.
+        (sheets_dir / f"{char_key}_identity.txt").unlink(missing_ok=True)
     char_data = _bible_entry(char_key) or {}
     # ponytail: BOTH tag sets (prompt_tags alone drops age/body words the
     # model needs; danbooru alone drops costume detail). Never say
@@ -5766,10 +5794,17 @@ def generate_character_sheet(char_key):
     r = subprocess.run([CONFIG["ffmpeg"], "-y", *ins,
                         "-filter_complex", ",".join(filt), str(out)],
                        capture_output=True, timeout=120)
-    return out if r.returncode == 0 and out.exists() else None
+    if r.returncode == 0 and out.exists():
+        try:
+            (sheets_dir / f"{char_key}_sheet.hash").write_text(
+                _sheet_tags_hash(char_key) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        return out
+    return None
 
 
-def _stage_character_card(char_key):
+def _stage_character_card(char_key, force=False):
     """Generate the character's card and stage its views as the training set.
 
     The card is NOT a render input (the still path is pure T2I). It exists so
@@ -5778,7 +5813,7 @@ def _stage_character_card(char_key):
     exact recipe the 40 shipped character LoRAs were trained on.
     """
     char_key = _canonical_char_key(char_key)
-    card = generate_character_sheet(char_key)
+    card = generate_character_sheet(char_key, force=force)
     if not card:
         return False
     ds = _asset("dataset") / f"{char_key}_lora"
@@ -5980,13 +6015,14 @@ def ensure_cast_loras(char_keys):
 
     ponytail: ch11 learned unknown_man, rendered him from bible tags alone, and
     got his LoRA an hour AFTER the episode shipped — so it never touched the
-    episode that introduced him. Off entirely when config.lora_training.enabled
-    is false, skipped when there are no staged training images to train on,
-    and every failure warns-and-continues so learning never aborts a render.
+    episode that introduced him. Sheet upkeep runs regardless of
+    lora_training.enabled (the sheet's identity text feeds prompts even
+    without training); training itself stays behind that switch, skipped
+    when there are no staged training images to train on, and every
+    failure warns-and-continues so learning never aborts a render.
     """
     cfg = CONFIG.get("lora_training") or {}
-    if not cfg.get("enabled"):
-        return
+    training_on = bool(cfg.get("enabled"))
     # Anime LoRAs are gated OFF for non-anime styles at still time —
     # training them for a pixar3d/stickman/... novel is pure waste.
     if _is_non_anime_style({}):
@@ -5995,10 +6031,22 @@ def ensure_cast_loras(char_keys):
         if should_stop():
             return
         key = _canonical_char_key(key)
-        if not key or _lora_installed(key):
+        if not key:
             continue
+        has_lora = _lora_installed(key)
         staged = list((_asset("dataset") / f"{key}_lora").glob("*.png"))
-        if len(staged) < 3:
+        # Sheet upkeep: a sheet whose bible tags moved describes a face
+        # that no longer exists -- regenerate it (and its identity text)
+        # instead of letting prompts quote stale words. LoRA'd characters
+        # skip this: the LoRA is the stronger lock and wins everywhere.
+        if not has_lora and _sheet_stale(key):
+            log(f"  Character sheet for {key} is stale (bible changed) "
+                f"- regenerating", 1)
+            if not _stage_character_card(key, force=True):
+                log(f"  [WARN] Sheet regeneration failed for {key} - "
+                    f"keeping the old sheet", 1)
+            staged = list((_asset("dataset") / f"{key}_lora").glob("*.png"))
+        elif not has_lora and len(staged) < 3:
             # Cold start: this character has never been rendered and nobody
             # staged reference art for them, so make a card and train on it.
             # The card is a TRAINING SET, not a render input (the still path
@@ -6009,6 +6057,8 @@ def ensure_cast_loras(char_keys):
                 log(f"  [WARN] Could not stage training images for {key} - "
                     "rendering from bible tags only", 1)
                 continue
+        if not training_on or has_lora:
+            continue
         try:
             train_character_lora(key)
         except Exception as e:
