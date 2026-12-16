@@ -495,12 +495,16 @@ class MutatingEndpointTests(unittest.TestCase):
             self.assertEqual(r.json(), {"tracks": ["a.wav", "b.mp3"]})
 
     def test_music_tracks_endpoint_empty_and_missing_dir(self):
+        # Empty novel dir AND empty app pool (ROOT patched too, else the
+        # shipped music/ library in the repo root beds the endpoint).
         with tempfile.TemporaryDirectory() as td:
-            with patch.dict(ep.CONFIG, {"music_dir": td}):
+            with patch.dict(ep.CONFIG, {"music_dir": td}), \
+                    patch.object(ep, "ROOT", Path(td)):
                 r = self.client.get("/api/music/tracks")
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(r.json(), {"tracks": []})
-            with patch.dict(ep.CONFIG, {"music_dir": str(Path(td) / "nope")}):
+            with patch.dict(ep.CONFIG, {"music_dir": str(Path(td) / "nope")}), \
+                    patch.object(ep, "ROOT", Path(td)):
                 r = self.client.get("/api/music/tracks")
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(r.json(), {"tracks": []})
