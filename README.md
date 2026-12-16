@@ -21,7 +21,7 @@
 <br>
 
 <p>
-  <a href="https://github.com/Aayush-Loha-ni/anime-creator/releases/latest"><img src="https://img.shields.io/badge/Download-Anime_Studio-7C3AED?style=for-the-badge" alt="Download Anime Creator" height="40"></a>
+  <a href="https://github.com/Aayush-Loha-ni/anime-creator/releases/latest/download/AnimeApp-Setup.exe"><img src="https://img.shields.io/badge/Download_Anime_Creator-Windows_Setup_exe-7C3AED?style=for-the-badge&logo=windows&logoColor=white" alt="Download Anime Creator (Setup.exe)" height="44"></a>
 </p>
 <p><sub>Windows 10/11 · <code>AnimeApp-Setup.exe</code> installer or portable ZIP · models are never bundled (bring your own)</sub></p>
 
@@ -140,7 +140,14 @@ Data lives next to the install (see [Output layout](#output-layout)). One episod
 
 ### 1. Download & install
 
-Grab the latest from [Releases](https://github.com/Aayush-Loha-ni/anime-creator/releases):
+One click, no page-hunting — straight to the latest build:
+
+<p>
+  <a href="https://github.com/Aayush-Loha-ni/anime-creator/releases/latest/download/AnimeApp-Setup.exe"><img src="https://img.shields.io/badge/Windows_Setup_exe-Download-7C3AED?style=for-the-badge&logo=windows&logoColor=white" alt="Download Setup.exe" height="36"></a>
+  <a href="https://github.com/Aayush-Loha-ni/anime-creator/releases/latest/download/AnimeApp-Portable.zip"><img src="https://img.shields.io/badge/Portable_zip-Download-EC4899?style=for-the-badge&logo=windows&logoColor=white" alt="Download Portable.zip" height="36"></a>
+</p>
+
+Prefer browsing? [All releases](https://github.com/Aayush-Loha-ni/anime-creator/releases):
 
 - **`AnimeApp-Setup.exe`** — one-click installer (recommended), or
 - **`AnimeApp-Portable.zip`** — extract anywhere and run `AnimeCreator.exe`.
