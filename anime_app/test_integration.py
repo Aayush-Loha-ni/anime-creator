@@ -434,6 +434,27 @@ class Wave2Tests(AnimeAppCase):
         self.assertIn("update-helper.log", script)
         self.assertIn("Start-Process", script)
 
+    def test_spawn_helper_new_console_and_visible_output(self):
+        # Caught live: DETACHED_PROCESS left the helper PowerShell
+        # console-less -- it died silently (DEVNULL hid it) and the app
+        # never relaunched after update install.
+        upd = server_mod.updater_mod
+        import tempfile
+        _td = tempfile.mkdtemp()
+        _script = Path(_td) / "update-helper.ps1"
+        with mock.patch.object(upd.subprocess, "Popen") as popen:
+            upd.spawn_helper(_script)
+            kw = popen.call_args[1]
+            flags = kw["creationflags"]
+            self.assertTrue(flags & upd.subprocess.CREATE_NEW_CONSOLE)
+            self.assertFalse(
+                flags & getattr(upd.subprocess, "DETACHED_PROCESS", 0))
+            self.assertNotEqual(kw["stdout"], upd.subprocess.DEVNULL)
+        with mock.patch.object(upd.subprocess, "Popen",
+                               side_effect=OSError("nope")):
+            with self.assertRaises(upd.UpdateError):
+                upd.spawn_helper(_script)
+
     def test_costs_endpoint(self):
         (self.root / "cost_log.json").write_text(json.dumps([
             {"chapter": 1, "timestamp": "2026-09-30T19:08:10", "scenes": 25,

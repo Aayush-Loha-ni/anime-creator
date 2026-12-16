@@ -245,16 +245,37 @@ def helper_script(setup_exe, install_dir):
 
 
 def spawn_helper(script_path):
-    """Detached helper: survives this process exiting."""
+    """Detached helper: survives this process exiting.
+
+    CREATE_NEW_CONSOLE, not DETACHED_PROCESS: a detached PowerShell gets
+    no console and can die before its first line -- caught live: the
+    helper .ps1 was written, its log never appeared, and the app never
+    relaunched (the update endpoint had already returned 200). Output
+    goes to update-helper.spawn.log instead of DEVNULL so a spawn-side
+    failure is visible, and Popen OSError surfaces as UpdateError.
+    """
     if os.name != "nt":
         raise UpdateError("one-click update install is Windows-only")
-    popen = subprocess.Popen(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-         "-WindowStyle", "Hidden", "-File", str(script_path)],
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, close_fds=True,
-        creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        | getattr(subprocess, "DETACHED_PROCESS", 0))
+    log_path = Path(script_path).with_name("update-helper.spawn.log")
+    try:
+        log_f = open(log_path, "ab")
+    except OSError:
+        log_f = subprocess.DEVNULL
+    try:
+        popen = subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-WindowStyle", "Hidden", "-File", str(script_path)],
+            stdin=subprocess.DEVNULL, stdout=log_f, stderr=log_f,
+            close_fds=True,
+            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    except OSError as e:
+        raise UpdateError(f"could not start the update helper: {e}") from e
+    if not isinstance(log_f, int):
+        try:
+            log_f.close()  # child holds its own duplicate handle
+        except OSError:
+            pass
     _detached.append(popen)
     return popen
 
