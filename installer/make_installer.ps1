@@ -214,6 +214,10 @@ if (Test-Path $musicSrc) {
 } else {
     Write-Warning "music/ missing -- shipping the empty music/ pool only"
 }
+# App icon for the uninstall entry (Settings -> Apps) and shortcuts:
+# Inno's UninstallDisplayIcon points at {app}\icon.ico.
+$iconSrc = Join-Path $Root 'desktop-tauri\src-tauri\icons\icon.ico'
+if (Test-Path $iconSrc) { Copy-Item $iconSrc (Join-Path $Staging 'icon.ico') -Force }
 # No novels\index.json is shipped: pipeline load_index() tolerates a
 # missing file ([]), and omitting it stops a Setup.exe upgrade from
 # overwriting the user's live novels registry with an empty one

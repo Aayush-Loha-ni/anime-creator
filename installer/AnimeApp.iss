@@ -29,6 +29,11 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=Anime Creator
+; Windows Settings -> Apps shows this icon; empty DisplayIcon = generic
+; placeholder (caught live: installed app had no icon there).
+; icon.ico is staged next to the app by make_installer.ps1.
+UninstallDisplayIcon={app}\icon.ico
+SetupIconFile=..\desktop-tauri\src-tauri\icons\icon.ico
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
