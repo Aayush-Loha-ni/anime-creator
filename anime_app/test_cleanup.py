@@ -266,7 +266,8 @@ class CleanupEndpointTests(AnimeAppCase):
             r = client.post("/api/cleanup/open", json={"category": "temp"})
             self.assertEqual(r.status_code, 200, r.text)
             opened = r.json()["opened"]
-            self.assertTrue(any(str(self.novel / "_temp") in o for o in opened))
+            want = str((self.novel / "_temp").resolve()).lower()
+            self.assertTrue(any(o.lower() == want for o in opened))
             self.assertTrue(popen.called)
             self.assertEqual(popen.call_args[0][0][0], "explorer.exe")
 
