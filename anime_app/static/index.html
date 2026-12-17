@@ -3301,6 +3301,11 @@ async function checkForUpdate(manual) {
     const r = await fetch("/api/update/check");
     if (!r.ok) return;
     const d = await r.json();
+    const was = sessionStorage.getItem("upd-from");
+    if (was) {
+      sessionStorage.removeItem("upd-from");
+      if (d.current && was !== "v" + d.current) toast("Updated to v" + d.current + ".", "ok");
+    }
     if (d.update_available && d.latest) {
       const a = $("update-note");
       a.href = d.release_url || "#";
@@ -3318,6 +3323,11 @@ async function installUpdate() {
   const btn = $("update-install");
   if (!confirm("Download the update and restart the app into it? The app will close and reopen.")) return;
   btn.disabled = true; btn.textContent = "Downloading update…";
+  // Remember where we came from: the server exits right after answering,
+  // so the fetch can reject even when the install proceeded. The next
+  // launch confirms success instead of showing a scary error now.
+  const from = ($("app-version")?.textContent || "").trim();
+  sessionStorage.setItem("upd-from", from);
   try {
     const r = await fetch("/api/update/install", { method: "POST" });
     const d = await r.json().catch(() => ({}));
@@ -3325,6 +3335,14 @@ async function installUpdate() {
     btn.textContent = "Restarting…";
     toast("Update v" + d.version + " downloading — the app will close and reopen.", "ok");
   } catch (e) {
+    if (e instanceof TypeError) {
+      // "Failed to fetch" = the server exited mid-response: that is the
+      // normal end of an install, not a failure. Leave the button alone;
+      // the app is about to close.
+      btn.textContent = "Restarting…";
+      toast("The app is closing to finish the update — it will reopen by itself.", "ok");
+      return;
+    }
     btn.disabled = false; btn.textContent = "Install update & restart";
     toast("Update failed: " + e.message, "err");
   }

@@ -280,7 +280,7 @@ def spawn_helper(script_path):
     return popen
 
 
-def schedule_exit(delay=2.0):
+def schedule_exit(delay=5.0):
     """Exit shortly after the install response so files are unlocked."""
     def _exit():
         time.sleep(delay)
