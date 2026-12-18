@@ -13,7 +13,7 @@
 <p>
   <a href="https://github.com/Aayush-Loha-ni/anime-creator/releases/latest"><img src="https://img.shields.io/github/v/release/Aayush-Loha-ni/anime-creator?style=flat-square&color=7C3AED" alt="GitHub release" height="20"></a>&nbsp;
   <a href="https://github.com/Aayush-Loha-ni/anime-creator/stargazers"><img src="https://img.shields.io/github/stars/Aayush-Loha-ni/anime-creator?style=flat-square&color=FFD700&logo=github&logoColor=white&label=Stars" alt="GitHub stars" height="20"></a>&nbsp;
-  <a href="https://github.com/Aayush-Loha-ni/anime-creator/releases"><img src="https://img.shields.io/github/downloads/Aayush-Loha-ni/anime-creator/total?style=flat-square&color=10B981" alt="Downloads" height="60"></a>&nbsp;
+  <a href="https://github.com/Aayush-Loha-ni/anime-creator/releases"><img src="https://img.shields.io/github/downloads/Aayush-Loha-ni/anime-creator/total?style=flat-square&color=10B981" alt="Downloads" height="120"></a>&nbsp;
   <img src="https://img.shields.io/badge/Platform-Windows-0EA5E9?style=flat-square" alt="Windows" height="20">&nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="License: MIT" height="20"></a>
 </p>
