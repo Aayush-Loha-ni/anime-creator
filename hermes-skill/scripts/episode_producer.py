@@ -9630,7 +9630,11 @@ def assemble_video_v2(scene_clips, scenes, dialogue_audios, chapter_num, subtitl
             _LAST_ASSEMBLY.update({"chapter": chapter_num, "failed_at": f"norm:{Path(clip).name}"})
             return None
     lst = temp / "v2list.txt"
-    lst.write_text("".join(f"file '{p}'\n" for p in normed), encoding="utf-8")
+    # ffmpeg concat demuxer: a ' inside the single-quoted path ends the quote
+    # (Sinner's World failed the mux), so escape it as '\'' per the format.
+    lst.write_text("".join(
+        "file '" + str(p).replace("'", "'\\''") + "'\n" for p in normed),
+        encoding="utf-8")
     vcat = temp / "v2cat.mp4"
     vcopy = subprocess.run(
         [CONFIG["ffmpeg"], "-y", "-v", "error", "-f", "concat", "-safe", "0",

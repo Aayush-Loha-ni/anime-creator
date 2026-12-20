@@ -44,6 +44,13 @@ from pathlib import Path
 
 CANDIDATE_NAME = "ref_24k.wav"   # prep --out basename inside the work dir
 LOG_TAIL_CHARS = 4000
+# prep_ref.py/install_ref.py need torch+whisper+soundfile. The bundled python
+# ships without them; the machine's Python 3.12 has them, so prefer it when
+# present and fall back to the bundled one.
+_VOICE_PY = next(
+    (p for p in (r"C:\Users\aayus\AppData\Local\Programs\Python\Python312\python.exe",
+                 sys.executable) if Path(p).is_file()),
+    sys.executable)
 _TRANSCRIPT_RE = re.compile(r"(?m)^\s*transcript:\s*(.+?)\s*$")
 # install_ref.py mutates global cosy-server state (ref.wav + ref.json);
 # serialize installs process-wide so two jobs can never interleave their
