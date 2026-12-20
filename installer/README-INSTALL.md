@@ -17,8 +17,9 @@ You need on the machine:
   `~/llama-server/models/`
 - ComfyUI (Comfy Desktop recommended) with the pipeline's model files
   (Qwen-Image-2.1 stills, MiniMax H3 Ref2VA video)
-- Optional, for voice: `install.bat --tts` (torch Qwen3-TTS stack, several
-  GB) + your reference clip/transcript in `cosy-server/ref.json`
+- Voice (Qwen3-TTS stack, several GB): installed by `install.bat` by
+  default; pass `--no-tts` to skip it. Then add your reference
+  clip/transcript in `cosy-server/ref.json`
   (copy from `ref.json.example`, and put the clip at `cosy-server/ref.wav`
   — the example's `wav` path is relative to the install root)
 - Optional, for lip-synced talking heads (EchoMimic): NOT installed by
@@ -42,7 +43,8 @@ You need on the machine:
 2. If `AnimeCreator.exe` is present (Setup.exe / Tauri portable builds),
    just launch it — the embedded Python runtime needs no `install.bat`
    and no system Python. Run `install.bat` only if you want the `.bat`
-   launchers or the `--tts` voice stack (it creates `.venv`, installs
+   launchers or the voice stack (installed by default; `--no-tts`
+   skips it) (it creates `.venv`, installs
    dependencies, and puts an "Anime Creator" shortcut on the Desktop);
    `run_app.bat` then prefers `.venv` and falls back to the bundled
    `python\python.exe`.
@@ -81,7 +83,7 @@ without publishing.
 
 Setup.exe installs per-user (no admin) to
 `%LOCALAPPDATA%\Programs\AnimeApp`; the optional post-install steps run
-`install.bat` (and `--tts` variant). Uninstall removes the program files
+`install.bat` (voice stack included). Uninstall removes the program files
 and `.venv`; your novels, chapters and rendered videos are **not** deleted.
 
 ## Notes:

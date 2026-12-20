@@ -159,7 +159,7 @@ Prefer browsing? [All releases](https://github.com/Aayush-Loha-ni/anime-creator/
 - llama.cpp (`llama-server.exe`) with a script-model GGUF in `~/llama-server/models/`
 - ComfyUI (Desktop recommended) with a Qwen-Image stills model + MiniMax H3 video model
 - …or skip local models entirely with **hosted APIs** (Settings → APIs; one-click preset in Connect models — an OpenAI-compatible LLM plus fal-hosted stills/clips)
-- Optional voice stack: run `install.bat --tts` once (several GB), then set your reference clip in **Connect models → Voice**
+- Voice stack: installed automatically by `install.bat` (several GB; pass `--no-tts` to skip), then set your reference clip in **Connect models → Voice**
 
 **Minimum hardware**
 

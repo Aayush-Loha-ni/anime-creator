@@ -1,4 +1,4 @@
-# Optional Qwen3-TTS voice stack (install.bat --tts). NOTE: install.bat
+# Qwen3-TTS voice stack (install.bat, on by default; --no-tts skips it). NOTE: install.bat
 # installs torch from the cu128 index FIRST (CUDA build); a plain
 # `pip install -r requirements-tts.txt` may resolve the CPU wheel from
 # PyPI instead, which makes voice generation extremely slow.

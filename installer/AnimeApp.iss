@@ -60,7 +60,7 @@ Type: filesandordirs; Name: "{app}\.venv"
 ; Waiting keeps the wizard on the finish page while pip's console shows
 ; progress, and guarantees the order Install -> Launch.
 Filename: "{app}\install.bat"; Parameters: "--no-pause"; \
-  Description: "Install dependencies now (recommended; add --tts later for voice)"; \
+  Description: "Install dependencies now (recommended; includes the voice stack)"; \
   Flags: postinstall skipifsilent unchecked
 Filename: "{app}\install.bat"; Parameters: "--tts --no-pause"; \
   Description: "Install dependencies + TTS voice stack (several GB)"; \
