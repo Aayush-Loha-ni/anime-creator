@@ -2337,6 +2337,41 @@ def load_character_bible(path=None):
     return {}
 
 
+def _character_library_path():
+    return ROOT / "characters" / "library.json"
+
+
+def load_character_library():
+    """Cross-project character pool, keyed like the bible.
+
+    Each project keeps its own bible on purpose, but a character learned in
+    one project must not be re-invented (with a different face) in the next:
+    _learn_new_characters copies matches from here before asking the model.
+    """
+    try:
+        data = json.loads(_character_library_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    chars = data.get("characters") if isinstance(data, dict) else None
+    return chars if isinstance(chars, dict) else {}
+
+
+def save_character_library(entries):
+    """Merge entries into the shared library (atomic; newest description wins).
+
+    shortcut: plain read-merge-write, so two renders finishing at the exact
+    same moment can lose one entry; upgrade to a file lock if that ever bites.
+    """
+    if not isinstance(entries, dict) or not entries:
+        return
+    lib = load_character_library()
+    lib.update({k: v for k, v in entries.items()
+                if isinstance(k, str) and isinstance(v, dict)})
+    path = _character_library_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dump_json_atomic(path, {"characters": lib})
+
+
 CHAR_BIBLE = load_character_bible()
 
 
@@ -2431,6 +2466,18 @@ def _learn_new_characters(cast, chapter_path, chapter_num):
     aliases = _bible_alias_map()
     known |= set(aliases)
     new = sorted({str(c).lower().replace(" ", "_") for c in cast or []} - known)
+    # Cross-project reuse: a character learned in another project is copied
+    # in instead of being re-invented (the model would give it another face).
+    _lib = load_character_library()
+    _reused = [k for k in new if k in _lib]
+    if _reused:
+        for k in _reused:
+            CHAR_BIBLE.setdefault("characters", {})[k] = _lib[k]
+            known.add(k)
+        new = [k for k in new if k not in _lib]
+        dump_json_atomic(Path(CONFIG["characters_file"]), CHAR_BIBLE)
+        log(f"  Reused {len(_reused)} character(s) from the shared "
+            f"library: {', '.join(_reused)}", 1)
     # ponytail: the early return here meant a chapter whose ON-SCREEN cast was
     # all-known never asked the model about anyone else. ch020 named Aldric
     # Grent in 5 scenes and Corvin Hest in 1 - both off-screen (a newspaper
@@ -2565,6 +2612,8 @@ CHAPTER:
     # object so the next render and the fingerprint subtree both see it.
     # Appends go at the end, so existing entries do not shift.
     dump_json_atomic(Path(CONFIG["characters_file"]), CHAR_BIBLE)
+    # Keep the shared library current so the next project reuses these faces.
+    save_character_library({k: CHAR_BIBLE["characters"][k] for k in added})
     log(f"  Learned {len(added)} new character(s): {', '.join(added)} — "
         "tags build from this", 1)
     return added
